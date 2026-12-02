@@ -2,7 +2,7 @@ package com.tvsdash.app.notifications
 
 import android.content.Context
 import android.graphics.Bitmap
-import com.tvsdash.app.ble.BccuProtocol
+import com.tvsdash.app.ble.DashProtocol
 import com.tvsdash.app.logging.AppLogger
 import com.tvsdash.app.settings.AppSettings
 import java.io.File
@@ -33,13 +33,13 @@ object IconHashCache {
     // check Download/Navigator/unknown_turn_icons (or the app-private
     // equivalent) for saved PNGs, cross-reference against what the phone
     // screen showed at that log timestamp, then add entries here.
-    private val knownHashes: Map<Int, BccuProtocol.TurnIcon> = mapOf(
-        // example once confirmed: -123456789 to BccuProtocol.TurnIcon.LIGHT_LEFT,
+    private val knownHashes: Map<Int, DashProtocol.TurnIcon> = mapOf(
+        // example once confirmed: -123456789 to DashProtocol.TurnIcon.LIGHT_LEFT,
     )
 
     private val seenHashesThisSession = mutableSetOf<Int>()
 
-    fun lookup(bitmap: Bitmap, context: Context): BccuProtocol.TurnIcon? {
+    fun lookup(bitmap: Bitmap, context: Context): DashProtocol.TurnIcon? {
         val hash = hashBitmap(bitmap)
         val known = knownHashes[hash]
         if (known != null) {
@@ -49,7 +49,7 @@ object IconHashCache {
         // User calibration from the Turn-icon calibration screen - exact and
         // permanent for this bike/Maps version once labeled.
         AppSettings(context).getTurnCalibration(hash)?.let { name ->
-            val icon = BccuProtocol.TurnIcon.entries.firstOrNull { it.name == name }
+            val icon = DashProtocol.TurnIcon.entries.firstOrNull { it.name == name }
             if (icon != null) {
                 AppLogger.log("IconCache", "Calibrated hash match: $hash -> ${icon.name}")
                 return icon

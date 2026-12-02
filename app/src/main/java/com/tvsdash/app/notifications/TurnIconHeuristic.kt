@@ -6,11 +6,11 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.service.notification.StatusBarNotification
-import com.tvsdash.app.ble.BccuProtocol
+import com.tvsdash.app.ble.DashProtocol
 import com.tvsdash.app.logging.AppLogger
 
 /**
- * Resolves a navigation notification into a dash [BccuProtocol.TurnIcon].
+ * Resolves a navigation notification into a dash [DashProtocol.TurnIcon].
  *
  * Three layers, in order of confidence:
  *
@@ -70,7 +70,7 @@ object TurnIconHeuristic {
     // and below a real 90-degree turn's ~2.05, so neither is reclassified.
     private const val STRAIGHT_TOP_MAX = 1.35
 
-    fun guessDirection(context: Context, sbn: StatusBarNotification): BccuProtocol.TurnIcon? {
+    fun guessDirection(context: Context, sbn: StatusBarNotification): DashProtocol.TurnIcon? {
         // The parsed text is logged alongside the verdict: when this mapping
         // goes wrong on a rider's phone, the log has to show WHAT was parsed,
         // not just what it decided. Diagnosing the "destination flag for a
@@ -126,10 +126,10 @@ object TurnIconHeuristic {
             else -> 1 // light/slight
         }
         return when (severity) {
-            0 -> BccuProtocol.TurnIcon.GO_STRAIGHT
-            1 -> if (leftDominant) BccuProtocol.TurnIcon.LIGHT_LEFT else BccuProtocol.TurnIcon.LIGHT_RIGHT
-            2 -> if (leftDominant) BccuProtocol.TurnIcon.QUITE_LEFT else BccuProtocol.TurnIcon.QUITE_RIGHT
-            else -> if (leftDominant) BccuProtocol.TurnIcon.HEAVY_LEFT else BccuProtocol.TurnIcon.HEAVY_RIGHT
+            0 -> DashProtocol.TurnIcon.GO_STRAIGHT
+            1 -> if (leftDominant) DashProtocol.TurnIcon.LIGHT_LEFT else DashProtocol.TurnIcon.LIGHT_RIGHT
+            2 -> if (leftDominant) DashProtocol.TurnIcon.QUITE_LEFT else DashProtocol.TurnIcon.QUITE_RIGHT
+            else -> if (leftDominant) DashProtocol.TurnIcon.HEAVY_LEFT else DashProtocol.TurnIcon.HEAVY_RIGHT
         }
     }
 
@@ -238,7 +238,7 @@ object TurnIconHeuristic {
      * generic "turn left/right", so a "sharp left" isn't swallowed by "left".
      * Returns null when no maneuver word is present (falls through to bitmap).
      */
-    internal fun parseManeuverFromText(t: String): BccuProtocol.TurnIcon? {
+    internal fun parseManeuverFromText(t: String): DashProtocol.TurnIcon? {
         if (t.isBlank()) return null
         // Whole words only (issue #8): substring matching read "left" inside
         // "Cleft", "hard" inside "Richardson", "head" inside "Arrowhead".
@@ -250,50 +250,50 @@ object TurnIconHeuristic {
             val exit = roundaboutExit(t)
             if (exit != null) {
                 val idx = exit.coerceIn(1, 16)
-                return BccuProtocol.TurnIcon.entries.first { it.name == "RAB_SECT_${idx}_RH" }
+                return DashProtocol.TurnIcon.entries.first { it.name == "RAB_SECT_${idx}_RH" }
             }
-            return BccuProtocol.TurnIcon.RAB_SECT_2_RH
+            return DashProtocol.TurnIcon.RAB_SECT_2_RH
         }
 
         // U-turn.
         if (t.contains("u-turn") || t.contains("u turn") || t.contains("uturn") || t.contains("make a u")) {
-            return if (right) BccuProtocol.TurnIcon.UTURN_RIGHT else BccuProtocol.TurnIcon.UTURN_LEFT
+            return if (right) DashProtocol.TurnIcon.UTURN_RIGHT else DashProtocol.TurnIcon.UTURN_LEFT
         }
 
         // Sharp / hard.
         if ((t.hasWord("sharp") || t.hasWord("hard")) && (left || right)) {
-            return if (left) BccuProtocol.TurnIcon.HEAVY_LEFT else BccuProtocol.TurnIcon.HEAVY_RIGHT
+            return if (left) DashProtocol.TurnIcon.HEAVY_LEFT else DashProtocol.TurnIcon.HEAVY_RIGHT
         }
         // Slight / soft / bear.
         if ((t.hasWord("slight") || t.hasWord("soft") || t.hasWord("bear")) && (left || right)) {
-            return if (left) BccuProtocol.TurnIcon.LIGHT_LEFT else BccuProtocol.TurnIcon.LIGHT_RIGHT
+            return if (left) DashProtocol.TurnIcon.LIGHT_LEFT else DashProtocol.TurnIcon.LIGHT_RIGHT
         }
         // Keep / stay in lane.
         if ((t.hasWord("keep") || t.hasWord("stay")) && (left || right)) {
-            return if (left) BccuProtocol.TurnIcon.KEEP_LEFT else BccuProtocol.TurnIcon.KEEP_RIGHT
+            return if (left) DashProtocol.TurnIcon.KEEP_LEFT else DashProtocol.TurnIcon.KEEP_RIGHT
         }
         // Merge onto a highway.
         if (t.hasWord("merge")) {
-            return if (left) BccuProtocol.TurnIcon.ENTER_HIGHWAY_LEFT_LANE else BccuProtocol.TurnIcon.ENTER_HIGHWAY_RIGHT_LANE
+            return if (left) DashProtocol.TurnIcon.ENTER_HIGHWAY_LEFT_LANE else DashProtocol.TurnIcon.ENTER_HIGHWAY_RIGHT_LANE
         }
         // Take a motorway exit / off-ramp.
         if ((t.hasWord("exit") || t.hasWord("ramp") || t.contains("off-ramp")) && (left || right)) {
-            return if (left) BccuProtocol.TurnIcon.LEAVE_HIGHWAY_LEFT_LANE else BccuProtocol.TurnIcon.LEAVE_HIGHWAY_RIGHT_LANE
+            return if (left) DashProtocol.TurnIcon.LEAVE_HIGHWAY_LEFT_LANE else DashProtocol.TurnIcon.LEAVE_HIGHWAY_RIGHT_LANE
         }
         // Arrival - a real arrival sentence only, never an ETA's "Arrive 16:51".
         if (isArrival(t)) {
-            return BccuProtocol.TurnIcon.END
+            return DashProtocol.TurnIcon.END
         }
         // Plain turn: this is a normal ~90° turn, so QUITE_* (not LIGHT_*).
-        if (t.contains("turn left") || (left && t.hasWord("turn"))) return BccuProtocol.TurnIcon.QUITE_LEFT
-        if (t.contains("turn right") || (right && t.hasWord("turn"))) return BccuProtocol.TurnIcon.QUITE_RIGHT
+        if (t.contains("turn left") || (left && t.hasWord("turn"))) return DashProtocol.TurnIcon.QUITE_LEFT
+        if (t.contains("turn right") || (right && t.hasWord("turn"))) return DashProtocol.TurnIcon.QUITE_RIGHT
         // Straight / continue / head.
         if (t.hasWord("straight") || t.hasWord("continue") || t.hasWord("head") || t.hasWord("proceed")) {
-            return BccuProtocol.TurnIcon.GO_STRAIGHT
+            return DashProtocol.TurnIcon.GO_STRAIGHT
         }
         // A bare directional word with no other maneuver context - treat as a turn.
-        if (left && !right) return BccuProtocol.TurnIcon.QUITE_LEFT
-        if (right && !left) return BccuProtocol.TurnIcon.QUITE_RIGHT
+        if (left && !right) return DashProtocol.TurnIcon.QUITE_LEFT
+        if (right && !left) return DashProtocol.TurnIcon.QUITE_RIGHT
         return null
     }
 

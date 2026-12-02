@@ -30,7 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tvsdash.app.analytics.LiveRideStats
-import com.tvsdash.app.ble.BccuConnectionService
+import com.tvsdash.app.ble.DashBleService
 import com.tvsdash.app.ui.components.TurnIconGlyph
 import com.tvsdash.app.ui.theme.Barlow
 import com.tvsdash.app.ui.theme.BarlowCondensed
@@ -59,8 +59,8 @@ private const val SEGMENTS = 36
  */
 @Composable
 fun LiveDashScreen(onBack: () -> Unit) {
-    val t by BccuConnectionService.tvsTelemetry.collectAsState()
-    val conn by BccuConnectionService.connectionState.collectAsState()
+    val t by DashBleService.tvsTelemetry.collectAsState()
+    val conn by DashBleService.connectionState.collectAsState()
     val stats by LiveRideStats.state.collectAsState()
     val nav by com.tvsdash.app.notifications.NotificationRepository.navGuidance.collectAsState()
     val notifs by com.tvsdash.app.notifications.NotificationRepository.entries.collectAsState()
@@ -68,7 +68,7 @@ fun LiveDashScreen(onBack: () -> Unit) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
     val weather = remember(now / 60_000) { com.tvsdash.app.weather.WeatherProvider.cached() }
-    val live = conn == BccuConnectionService.ConnectionState.AUTHENTICATED && now - t.lastRxMs < 5_000
+    val live = conn == DashBleService.ConnectionState.AUTHENTICATED && now - t.lastRxMs < 5_000
     val glow by animateColorAsState(if (stats.revvingNow) Red.copy(alpha = 0.22f) else Color.Transparent, tween(300), label = "glow")
 
     val ticker = buildList {

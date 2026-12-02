@@ -101,7 +101,7 @@
         </activity>
 
         <service
-            android:name=".ble.BccuConnectionService"
+            android:name=".ble.DashBleService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice|location" />
 

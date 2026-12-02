@@ -32,8 +32,8 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tvsdash.app.ble.BccuConnectionService
-import com.tvsdash.app.ble.BccuProtocol
+import com.tvsdash.app.ble.DashBleService
+import com.tvsdash.app.ble.DashProtocol
 import com.tvsdash.app.logging.AppLogger
 import com.tvsdash.app.settings.AppSettings
 import com.tvsdash.app.ui.components.Eyebrow
@@ -73,7 +73,7 @@ fun SymbolTestScreen(onBack: () -> Unit) {
                 )
             }
             item { Eyebrow("Turn icons · center display", color = Ktm.Orange, fontSize = 11) }
-            items(BccuProtocol.TurnIcon.entries.toList()) { icon ->
+            items(DashProtocol.TurnIcon.entries.toList()) { icon ->
                 IconTestRow(
                     label = icon.name, settings = settings, key = "turn_${icon.name}",
                     leading = {
@@ -83,8 +83,8 @@ fun SymbolTestScreen(onBack: () -> Unit) {
                         ) { TurnIconRef(icon = icon, size = 26.dp, color = Ktm.TextPrimary) }
                     },
                     onSend = {
-                        BccuConnectionService.sendTurnIconIfRunning(icon)
-                        BccuConnectionService.sendGuidanceIfRunning("code=${icon.binary}", icon.name)
+                        DashBleService.sendTurnIconIfRunning(icon)
+                        DashBleService.sendGuidanceIfRunning("code=${icon.binary}", icon.name)
                     },
                 )
             }
@@ -92,10 +92,10 @@ fun SymbolTestScreen(onBack: () -> Unit) {
                 Eyebrow("Notification icons · bottom banner", color = Ktm.Orange, fontSize = 11,
                     modifier = Modifier.padding(top = 14.dp))
             }
-            items(BccuProtocol.NotificationIcon.entries.toList()) { icon ->
+            items(DashProtocol.NotificationIcon.entries.toList()) { icon ->
                 IconTestRow(
                     label = icon.name, settings = settings, key = "notif_${icon.name}",
-                    onSend = { BccuConnectionService.sendNotificationIfRunning(icon.name, icon) },
+                    onSend = { DashBleService.sendNotificationIfRunning(icon.name, icon) },
                 )
             }
         }

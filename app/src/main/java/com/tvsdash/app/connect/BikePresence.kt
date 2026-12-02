@@ -6,7 +6,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.os.SystemClock
-import com.tvsdash.app.ble.BccuConnectionService
+import com.tvsdash.app.ble.DashBleService
 import com.tvsdash.app.logging.AppLogger
 import com.tvsdash.app.settings.AppSettings
 
@@ -42,7 +42,7 @@ object BikePresence {
      * [THROTTLE_MS], look for the bike among the currently-connected devices.
      */
     fun maybeEnsure(context: Context, reason: String) {
-        if (BccuConnectionService.isRunning) return
+        if (DashBleService.isRunning) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastCheckMs < THROTTLE_MS) return
         lastCheckMs = now
@@ -95,7 +95,7 @@ object BikePresence {
     ) {
         // Re-checked here, not just in maybeEnsure: the profile proxies answer
         // asynchronously, and an earlier branch may already have started it.
-        if (BccuConnectionService.isRunning) return
+        if (DashBleService.isRunning) return
         val bike = devices.firstOrNull { device ->
             val seenName = runCatching { device.name }.getOrNull()
             device.address.equals(savedAddress, ignoreCase = true) || namesMatch(savedName, seenName)
@@ -109,7 +109,7 @@ object BikePresence {
         // is riding, which overrides an earlier Stop.
         AppSettings(context).userQuit = false
         try {
-            BccuConnectionService.start(context, savedAddress)
+            DashBleService.start(context, savedAddress)
         } catch (e: Exception) {
             AppLogger.log("AutoConnect", "!! background start refused: $e")
         }

@@ -39,9 +39,9 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tvsdash.app.ble.BccuConnectionService
-import com.tvsdash.app.ble.BccuProtocol
-import com.tvsdash.app.ble.BccuProtocol.TurnIcon
+import com.tvsdash.app.ble.DashBleService
+import com.tvsdash.app.ble.DashProtocol
+import com.tvsdash.app.ble.DashProtocol.TurnIcon
 import com.tvsdash.app.logging.AppLogger
 import com.tvsdash.app.notifications.IconHashCache
 import com.tvsdash.app.settings.AppSettings
@@ -116,7 +116,7 @@ fun TurnCalibrationScreen(onBack: () -> Unit) {
                     onAssign = { icon ->
                         settings.setTurnCalibration(hash, icon.name)
                         AppLogger.log("IconCache", "Calibrated hash=$hash -> ${icon.name}")
-                        BccuConnectionService.sendTurnIconIfRunning(icon)
+                        DashBleService.sendTurnIconIfRunning(icon)
                         refresh++
                     },
                     onClear = {
@@ -134,12 +134,12 @@ private fun CalibrationRow(
     file: java.io.File,
     hash: Int,
     assigned: String?,
-    candidates: List<BccuProtocol.TurnIcon>,
-    isWorking: (BccuProtocol.TurnIcon) -> Boolean,
-    onAssign: (BccuProtocol.TurnIcon) -> Unit,
+    candidates: List<DashProtocol.TurnIcon>,
+    isWorking: (DashProtocol.TurnIcon) -> Boolean,
+    onAssign: (DashProtocol.TurnIcon) -> Unit,
     onClear: () -> Unit,
 ) {
-    val assignedIcon = remember(assigned) { BccuProtocol.TurnIcon.entries.firstOrNull { it.name == assigned } }
+    val assignedIcon = remember(assigned) { DashProtocol.TurnIcon.entries.firstOrNull { it.name == assigned } }
     val imageBitmap = remember(file.path) {
         runCatching { BitmapFactory.decodeFile(file.path)?.asImageBitmap() }.getOrNull()
     }

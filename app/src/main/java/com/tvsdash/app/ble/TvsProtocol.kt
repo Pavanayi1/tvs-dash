@@ -110,24 +110,24 @@ object TvsProtocol {
      * glyphs don't exist on this cluster (26-33, 44-48 render blank), so those
      * fold onto slight-left/right or straight. Null = no change (unknown icon).
      */
-    fun pictoFor(icon: BccuProtocol.TurnIcon): Int? = when (icon) {
-        BccuProtocol.TurnIcon.GO_STRAIGHT, BccuProtocol.TurnIcon.KEEP_MIDDLE,
-        BccuProtocol.TurnIcon.START, BccuProtocol.TurnIcon.HEAD_TO,
-        BccuProtocol.TurnIcon.FERRY, BccuProtocol.TurnIcon.PASS_STATION,
-        BccuProtocol.TurnIcon.CHANGE_LINE -> P_STRAIGHT
-        BccuProtocol.TurnIcon.UTURN_LEFT, BccuProtocol.TurnIcon.UTURN_RIGHT -> P_UTURN
-        BccuProtocol.TurnIcon.KEEP_LEFT, BccuProtocol.TurnIcon.HIGHWAY_KEEP_LEFT -> P_KEEP_LEFT
-        BccuProtocol.TurnIcon.KEEP_RIGHT, BccuProtocol.TurnIcon.HIGHWAY_KEEP_RIGHT -> P_KEEP_RIGHT
-        BccuProtocol.TurnIcon.LIGHT_LEFT, BccuProtocol.TurnIcon.ENTER_HIGHWAY_LEFT_LANE,
-        BccuProtocol.TurnIcon.LEAVE_HIGHWAY_LEFT_LANE -> P_SLIGHT_LEFT
-        BccuProtocol.TurnIcon.LIGHT_RIGHT, BccuProtocol.TurnIcon.ENTER_HIGHWAY_RIGHT_LANE,
-        BccuProtocol.TurnIcon.LEAVE_HIGHWAY_RIGHT_LANE -> P_SLIGHT_RIGHT
-        BccuProtocol.TurnIcon.QUITE_LEFT -> P_LEFT
-        BccuProtocol.TurnIcon.QUITE_RIGHT -> P_RIGHT
-        BccuProtocol.TurnIcon.HEAVY_LEFT -> P_SHARP_LEFT
-        BccuProtocol.TurnIcon.HEAVY_RIGHT -> P_SHARP_RIGHT
-        BccuProtocol.TurnIcon.END -> P_DESTINATION
-        BccuProtocol.TurnIcon.UNKNOWN, BccuProtocol.TurnIcon.UNDEFINED -> null
+    fun pictoFor(icon: DashProtocol.TurnIcon): Int? = when (icon) {
+        DashProtocol.TurnIcon.GO_STRAIGHT, DashProtocol.TurnIcon.KEEP_MIDDLE,
+        DashProtocol.TurnIcon.START, DashProtocol.TurnIcon.HEAD_TO,
+        DashProtocol.TurnIcon.FERRY, DashProtocol.TurnIcon.PASS_STATION,
+        DashProtocol.TurnIcon.CHANGE_LINE -> P_STRAIGHT
+        DashProtocol.TurnIcon.UTURN_LEFT, DashProtocol.TurnIcon.UTURN_RIGHT -> P_UTURN
+        DashProtocol.TurnIcon.KEEP_LEFT, DashProtocol.TurnIcon.HIGHWAY_KEEP_LEFT -> P_KEEP_LEFT
+        DashProtocol.TurnIcon.KEEP_RIGHT, DashProtocol.TurnIcon.HIGHWAY_KEEP_RIGHT -> P_KEEP_RIGHT
+        DashProtocol.TurnIcon.LIGHT_LEFT, DashProtocol.TurnIcon.ENTER_HIGHWAY_LEFT_LANE,
+        DashProtocol.TurnIcon.LEAVE_HIGHWAY_LEFT_LANE -> P_SLIGHT_LEFT
+        DashProtocol.TurnIcon.LIGHT_RIGHT, DashProtocol.TurnIcon.ENTER_HIGHWAY_RIGHT_LANE,
+        DashProtocol.TurnIcon.LEAVE_HIGHWAY_RIGHT_LANE -> P_SLIGHT_RIGHT
+        DashProtocol.TurnIcon.QUITE_LEFT -> P_LEFT
+        DashProtocol.TurnIcon.QUITE_RIGHT -> P_RIGHT
+        DashProtocol.TurnIcon.HEAVY_LEFT -> P_SHARP_LEFT
+        DashProtocol.TurnIcon.HEAVY_RIGHT -> P_SHARP_RIGHT
+        DashProtocol.TurnIcon.END -> P_DESTINATION
+        DashProtocol.TurnIcon.UNKNOWN, DashProtocol.TurnIcon.UNDEFINED -> null
         else -> {
             // Roundabouts: RAB_SECT_<n>_RH / _LH -> exit n (dash shows exits 1-4).
             val n = Regex("RAB_SECT_(\\d+)_").find(icon.name)?.groupValues?.get(1)?.toIntOrNull()

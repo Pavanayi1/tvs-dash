@@ -5,12 +5,12 @@ import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.tvsdash.app.ble.BccuConnectionService
+import com.tvsdash.app.ble.DashBleService
 import com.tvsdash.app.logging.AppLogger
 import com.tvsdash.app.settings.AppSettings
 
 /**
- * Starts BccuConnectionService automatically whenever the bike's Bluetooth
+ * Starts DashBleService automatically whenever the bike's Bluetooth
  * connects (ACL_CONNECTED for the previously-bonded MAC address saved during
  * pairing), when Bluetooth is turned back on, and on boot in case the bike is
  * already in range. This is what makes the app "just work" without the rider
@@ -46,10 +46,10 @@ class AutoConnectReceiver : BroadcastReceiver() {
                 val isBike = device.address.equals(savedAddress, ignoreCase = true) ||
                     BikePresence.namesMatch(savedName, deviceName)
                 if (isBike) {
-                    AppLogger.log("AutoConnect", "Match - starting BccuConnectionService")
+                    AppLogger.log("AutoConnect", "Match - starting DashBleService")
                     // Ignition on is the rider asking to ride: it overrides an earlier Stop.
                     settings.userQuit = false
-                    BccuConnectionService.start(context, savedAddress)
+                    DashBleService.start(context, savedAddress)
                 } else {
                     AppLogger.log("AutoConnect", "Not our bike (saved name \"${savedName ?: "-"}\") - ignoring")
                 }
@@ -61,7 +61,7 @@ class AutoConnectReceiver : BroadcastReceiver() {
                     if (s.userQuit) { AppLogger.log("AutoConnect", "Bluetooth on, but the rider quit - staying down"); return }
                     val savedAddress = s.bondedDeviceAddress ?: return
                     AppLogger.log("AutoConnect", "Bluetooth turned on - starting service for $savedAddress")
-                    BccuConnectionService.start(context, savedAddress)
+                    DashBleService.start(context, savedAddress)
                 }
             }
             Intent.ACTION_BOOT_COMPLETED -> {
@@ -69,7 +69,7 @@ class AutoConnectReceiver : BroadcastReceiver() {
                 if (s.userQuit) { AppLogger.log("AutoConnect", "Boot, but the rider quit - staying down"); return }
                 val savedAddress = s.bondedDeviceAddress ?: return
                 AppLogger.log("AutoConnect", "Boot completed, starting service for $savedAddress")
-                BccuConnectionService.start(context, savedAddress)
+                DashBleService.start(context, savedAddress)
             }
         }
     }

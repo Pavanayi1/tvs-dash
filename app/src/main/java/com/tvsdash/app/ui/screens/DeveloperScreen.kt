@@ -37,8 +37,8 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tvsdash.app.ble.BccuConnectionService
-import com.tvsdash.app.ble.BccuProtocol
+import com.tvsdash.app.ble.DashBleService
+import com.tvsdash.app.ble.DashProtocol
 import com.tvsdash.app.dash.IdleDashboard
 import com.tvsdash.app.logging.AppLogger
 import com.tvsdash.app.notifications.NotificationAudit
@@ -81,14 +81,14 @@ fun DeveloperScreen(onBack: () -> Unit) {
     // Hardware finding (R36): the center text slots render ONLY while a turn
     // icon is visible - so every center-slot send is preceded by the selected
     // icon. The bottom banner is independent and needs no icon.
-    var centerIcon by remember { mutableStateOf(BccuProtocol.TurnIcon.START) }
+    var centerIcon by remember { mutableStateOf(DashProtocol.TurnIcon.START) }
 
     fun sendSlots(
         distance: String? = null, info: String? = null, road: String? = null,
         eta: String? = null, remaining: String? = null,
     ) {
-        BccuConnectionService.sendTurnIconIfRunning(centerIcon)
-        BccuConnectionService.sendDashTextIfRunning(distance, info, road, eta, remaining)
+        DashBleService.sendTurnIconIfRunning(centerIcon)
+        DashBleService.sendDashTextIfRunning(distance, info, road, eta, remaining)
         distance?.let { sentDistance = it }
         info?.let { sentInfo = it }
         road?.let { sentRoad = it }
@@ -97,13 +97,13 @@ fun DeveloperScreen(onBack: () -> Unit) {
     }
 
     fun sendBanner(text: String) {
-        BccuConnectionService.sendNotificationIfRunning(text, BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
+        DashBleService.sendNotificationIfRunning(text, DashProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
         sentBanner = text
     }
 
     fun sendCard(card: IdleDashboard.Card) {
-        card.icon?.let { BccuConnectionService.sendTurnIconIfRunning(it) }
-        BccuConnectionService.sendDashTextIfRunning(card.distance, card.info, card.road, card.eta, card.remaining)
+        card.icon?.let { DashBleService.sendTurnIconIfRunning(it) }
+        DashBleService.sendDashTextIfRunning(card.distance, card.info, card.road, card.eta, card.remaining)
         sentDistance = card.distance; sentInfo = card.info; sentRoad = card.road
         sentEta = card.eta; sentRemaining = card.remaining
     }
@@ -258,14 +258,14 @@ fun DeveloperScreen(onBack: () -> Unit) {
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(
-                                BccuProtocol.TurnIcon.START,
-                                BccuProtocol.TurnIcon.GO_STRAIGHT,
-                                BccuProtocol.TurnIcon.HEAD_TO,
-                                BccuProtocol.TurnIcon.PASS_STATION,
+                                DashProtocol.TurnIcon.START,
+                                DashProtocol.TurnIcon.GO_STRAIGHT,
+                                DashProtocol.TurnIcon.HEAD_TO,
+                                DashProtocol.TurnIcon.PASS_STATION,
                             ).forEach { icon ->
                                 Chip(icon.name, selected = centerIcon == icon) {
                                     centerIcon = icon
-                                    BccuConnectionService.sendTurnIconIfRunning(icon)
+                                    DashBleService.sendTurnIconIfRunning(icon)
                                 }
                             }
                         }
@@ -281,7 +281,7 @@ fun DeveloperScreen(onBack: () -> Unit) {
                                 sendBanner(bannerText)
                             }
                             DevPill("CLEAR ALL", filled = false, modifier = Modifier.weight(1f)) {
-                                BccuConnectionService.clearAllDashTextIfRunning()
+                                DashBleService.clearAllDashTextIfRunning()
                                 sentDistance = ""; sentInfo = ""; sentRoad = ""
                                 sentEta = ""; sentRemaining = ""; sentBanner = ""
                             }
@@ -373,7 +373,7 @@ fun DeveloperScreen(onBack: () -> Unit) {
                         }
                         DevPill(if (flowRunning) "STOP" else "START FLOW", filled = !flowRunning) {
                             flowRunning = !flowRunning
-                            if (!flowRunning) BccuConnectionService.clearAllDashTextIfRunning()
+                            if (!flowRunning) DashBleService.clearAllDashTextIfRunning()
                         }
                     }
                 }
@@ -400,9 +400,9 @@ fun DeveloperScreen(onBack: () -> Unit) {
 
             // ===== Connection hint =====
             item {
-                val state by BccuConnectionService.connectionState.collectAsState()
+                val state by DashBleService.connectionState.collectAsState()
                 Text(
-                    if (state == BccuConnectionService.ConnectionState.AUTHENTICATED)
+                    if (state == DashBleService.ConnectionState.AUTHENTICATED)
                         "Bike connected - everything you send appears on the dash."
                     else
                         "Bike NOT connected (${state.name}) - sends are logged but won't reach the dash.",
@@ -503,8 +503,8 @@ private fun injectFakeMessage(context: android.content.Context) {
             isNavigation = false,
         )
     )
-    BccuConnectionService.sendNotificationIfRunning(
-        "$title: $text", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT
+    DashBleService.sendNotificationIfRunning(
+        "$title: $text", DashProtocol.NotificationIcon.NOTIFICATION_WAYPOINT
     )
     NotificationAudit.record(
         NotificationAudit.Event(

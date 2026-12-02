@@ -1,10 +1,10 @@
 package com.tvsdash.app.controller
 
-import com.tvsdash.app.ble.BccuProtocol.HandlebarButton
-import com.tvsdash.app.ble.BccuProtocol.HandlebarButton.BACK
-import com.tvsdash.app.ble.BccuProtocol.HandlebarButton.DOWN
-import com.tvsdash.app.ble.BccuProtocol.HandlebarButton.SET
-import com.tvsdash.app.ble.BccuProtocol.HandlebarButton.UP
+import com.tvsdash.app.ble.DashProtocol.HandlebarButton
+import com.tvsdash.app.ble.DashProtocol.HandlebarButton.BACK
+import com.tvsdash.app.ble.DashProtocol.HandlebarButton.DOWN
+import com.tvsdash.app.ble.DashProtocol.HandlebarButton.SET
+import com.tvsdash.app.ble.DashProtocol.HandlebarButton.UP
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -16,7 +16,7 @@ enum class ControllerScreen { IDLE, GRID, NOTIFICATIONS, DIRECTION, MUSIC }
  * framework-free so it's easy to unit test; all real actions (media
  * control, call handling, foregrounding the app) go through the Actions
  * callback interface so the Android-specific implementation lives
- * elsewhere (MainActivity / BccuConnectionService).
+ * elsewhere (MainActivity / DashBleService).
  *
  * UI-observable state (screen, grid selection, notification scroll index) is
  * published through [state] as a [StateFlow] so Compose recomposes only when

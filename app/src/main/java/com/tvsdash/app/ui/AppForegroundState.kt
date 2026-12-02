@@ -1,7 +1,7 @@
 package com.tvsdash.app.ui
 
 /**
- * Shared foreground flag, readable from BccuConnectionService (which outlives
+ * Shared foreground flag, readable from DashBleService (which outlives
  * MainActivity - it's a foreground service, the Activity is not). Needed
  * because "bring the app back to front on Back-from-idle" cannot depend on
  * MainActivity's own coroutine to notice the button press: if Android has

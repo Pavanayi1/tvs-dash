@@ -1,6 +1,6 @@
 package com.tvsdash.app.notifications
 
-import com.tvsdash.app.ble.BccuProtocol.TurnIcon
+import com.tvsdash.app.ble.DashProtocol.TurnIcon
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

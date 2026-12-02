@@ -60,8 +60,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.tvsdash.app.ble.BccuConnectionService
-import com.tvsdash.app.ble.BccuProtocol
+import com.tvsdash.app.ble.DashBleService
+import com.tvsdash.app.ble.DashProtocol
 import com.tvsdash.app.settings.AppSettings
 import com.tvsdash.app.ui.components.Eyebrow
 import com.tvsdash.app.ui.components.GroupCard
@@ -236,8 +236,8 @@ fun SettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val connectionState by BccuConnectionService.connectionState.collectAsState()
-    val connected = connectionState == BccuConnectionService.ConnectionState.AUTHENTICATED
+    val connectionState by DashBleService.connectionState.collectAsState()
+    val connected = connectionState == DashBleService.ConnectionState.AUTHENTICATED
     val vehicleName = settings.bondedDeviceName ?: "Not paired"
 
     // Prefer the labels already resolved above - the mirror picker renders
@@ -481,7 +481,7 @@ fun SettingsScreen(
                     SettingsRow("Engine detect (vibration)", showDivider = true) {
                         KtmToggle(engineDetect, {
                             engineDetect = it; settings.engineDetectEnabled = it
-                            BccuConnectionService.reevaluateEngineDetectIfRunning()
+                            DashBleService.reevaluateEngineDetectIfRunning()
                         })
                     }
                     SettingsRow("Calibrate engine detect", showDivider = true, onClick = onOpenVibrationCalibration) {
@@ -506,7 +506,7 @@ fun SettingsScreen(
                                     else -> 0
                                 }
                                 settings.vibrationSensitivity = vibSensitivity
-                                BccuConnectionService.reevaluateEngineDetectIfRunning()
+                                DashBleService.reevaluateEngineDetectIfRunning()
                             },
                         )
                     }
@@ -519,7 +519,7 @@ fun SettingsScreen(
                     SettingsRow("Auto-record rides", showDivider = false) {
                         KtmToggle(routeRecordEnabled, {
                             routeRecordEnabled = it; settings.routeAutoRecordEnabled = it
-                            BccuConnectionService.reevaluateRouteRecordingIfRunning()
+                            DashBleService.reevaluateRouteRecordingIfRunning()
                         })
                     }
                     RowNote(
@@ -529,8 +529,8 @@ fun SettingsScreen(
                     SettingsRow("Power saver (full rate on charge)", showDivider = true) {
                         KtmToggle(powerSave, {
                             powerSave = it; settings.powerSaveEnabled = it
-                            BccuConnectionService.reevaluateRouteRecordingIfRunning()
-                            BccuConnectionService.reevaluateEngineDetectIfRunning()
+                            DashBleService.reevaluateRouteRecordingIfRunning()
+                            DashBleService.reevaluateEngineDetectIfRunning()
                         })
                     }
                     SettingsRow("View rides", showDivider = true, onClick = onOpenRides) {
@@ -554,7 +554,7 @@ fun SettingsScreen(
                         ) { granted ->
                             bgLocationGranted = granted
                             if (granted) {
-                                BccuConnectionService.reevaluateLocationIfRunning()
+                                DashBleService.reevaluateLocationIfRunning()
                             } else {
                                 // Android suppresses the request UI after repeated
                                 // denials (or when foreground location is missing) -
@@ -577,7 +577,7 @@ fun SettingsScreen(
                         ) { result ->
                             // Background can only be requested once foreground is granted.
                             if (result[android.Manifest.permission.ACCESS_FINE_LOCATION] == true) {
-                                BccuConnectionService.reevaluateLocationIfRunning()
+                                DashBleService.reevaluateLocationIfRunning()
                                 bgLocationLauncher.launch(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)
                             }
                         }
@@ -696,9 +696,9 @@ fun SettingsScreen(
                                 waypoint = value
                                 settings.waypoint = value
                                 settings.waypointName = "Waypoint"
-                                BccuConnectionService.sendNotificationIfRunning(
+                                DashBleService.sendNotificationIfRunning(
                                     "WAYPOINT SAVED",
-                                    BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT,
+                                    DashProtocol.NotificationIcon.NOTIFICATION_WAYPOINT,
                                 )
                             } else {
                                 android.widget.Toast.makeText(context, "No GPS fix yet", android.widget.Toast.LENGTH_SHORT).show()
@@ -800,17 +800,17 @@ fun SettingsScreen(
                         SettingsRow(
                             "Send test notification", showDivider = true,
                             onClick = {
-                                BccuConnectionService.sendNotificationIfRunning(
+                                DashBleService.sendNotificationIfRunning(
                                     "Hey ${userName.ifBlank { "there" }}",
-                                    BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT,
+                                    DashProtocol.NotificationIcon.NOTIFICATION_WAYPOINT,
                                 )
                             },
                         ) { Text("SEND", color = Ktm.Orange, fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 1.sp) }
                         SettingsRow(
                             "Send test guidance", showDivider = true,
                             onClick = {
-                                BccuConnectionService.sendTurnIconIfRunning(BccuProtocol.TurnIcon.GO_STRAIGHT)
-                                BccuConnectionService.sendGuidanceIfRunning("50 m", "Test Road")
+                                DashBleService.sendTurnIconIfRunning(DashProtocol.TurnIcon.GO_STRAIGHT)
+                                DashBleService.sendGuidanceIfRunning("50 m", "Test Road")
                             },
                         ) { Text("SEND", color = Ktm.Orange, fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 1.sp) }
                     }

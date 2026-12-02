@@ -59,7 +59,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tvsdash.app.BuildConfig
-import com.tvsdash.app.ble.BccuConnectionService
+import com.tvsdash.app.ble.DashBleService
 import com.tvsdash.app.settings.AppSettings
 import com.tvsdash.app.ui.NavigatorPermissions
 import com.tvsdash.app.ui.components.Eyebrow
@@ -74,7 +74,7 @@ private data class FoundDevice(val device: BluetoothDevice, val rssi: Int)
 
 /**
  * Pairing (screen 01). Scans over BLE, lets the rider pick the bike, and
- * critically only advances to Grid on a real [BccuConnectionService.ConnectionState.AUTHENTICATED]
+ * critically only advances to Grid on a real [DashBleService.ConnectionState.AUTHENTICATED]
  * status - never on the connect tap itself - showing an "Authenticating..."
  * handshake state in between.
  */
@@ -86,12 +86,12 @@ fun PairingScreen(settings: AppSettings, onPaired: () -> Unit, onOpenLogs: () ->
     var scanning by remember { mutableStateOf(false) }
     var connectingAddress by remember { mutableStateOf<String?>(null) }
 
-    val connectionState by BccuConnectionService.connectionState.collectAsState()
+    val connectionState by DashBleService.connectionState.collectAsState()
 
     // Only leave this screen once the handshake genuinely completes.
     androidx.compose.runtime.LaunchedEffect(connectionState, connectingAddress) {
         if (connectingAddress != null &&
-            connectionState == BccuConnectionService.ConnectionState.AUTHENTICATED
+            connectionState == DashBleService.ConnectionState.AUTHENTICATED
         ) {
             onPaired()
         }
@@ -156,7 +156,7 @@ fun PairingScreen(settings: AppSettings, onPaired: () -> Unit, onOpenLogs: () ->
     androidx.compose.runtime.LaunchedEffect(btGranted) { if (btGranted) startScan() }
 
     val connecting = connectingAddress != null &&
-        connectionState != BccuConnectionService.ConnectionState.DISCONNECTED
+        connectionState != DashBleService.ConnectionState.DISCONNECTED
 
     Column(
         modifier = Modifier
@@ -237,7 +237,7 @@ fun PairingScreen(settings: AppSettings, onPaired: () -> Unit, onOpenLogs: () ->
                                 settings.bondedDeviceAddress = found.device.address
                                 settings.bondedDeviceName = found.device.name
                                 connectingAddress = found.device.address
-                                BccuConnectionService.start(context, found.device.address)
+                                DashBleService.start(context, found.device.address)
                             }
                         },
                     )
@@ -262,7 +262,7 @@ fun PairingScreen(settings: AppSettings, onPaired: () -> Unit, onOpenLogs: () ->
                                 settings.bondedDeviceAddress = found.device.address
                                 settings.bondedDeviceName = found.device.name
                                 connectingAddress = found.device.address
-                                BccuConnectionService.start(context, found.device.address)
+                                DashBleService.start(context, found.device.address)
                             }
                         },
                     )

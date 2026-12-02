@@ -34,24 +34,23 @@ import kotlinx.coroutines.launch
 import java.util.ArrayDeque
 
 /**
- * Owns the BLE connection to the bike's BCCU: handshake, session crypto, and
- * all reads/writes. This is the real-app home for the protocol validated in
- * bccu-test-app's BccuBleClient - same handshake, same framing, same RCM
- * decode, carried over unchanged. Runs as a foreground service so it
- * survives while the app is backgrounded (e.g. while Maps is in front).
+ * Owns the BLE connection to the TVS Apache SmartXonnect cluster: the plaintext
+ * handshake, telemetry notifications, and the navigation / caller / message /
+ * music writes. Runs as a foreground service so it survives while the app is
+ * backgrounded (e.g. while a maps app is in front).
  */
 @SuppressLint("MissingPermission") // permissions are checked before starting this service
-class BccuConnectionService : LifecycleService() {
+class DashBleService : LifecycleService() {
 
     enum class ConnectionState { DISCONNECTED, CONNECTING, AUTHENTICATED }
 
-    data class NotificationSent(val text: String, val icon: BccuProtocol.NotificationIcon)
+    data class NotificationSent(val text: String, val icon: DashProtocol.NotificationIcon)
 
     companion object {
-        private const val CHANNEL_ID = "bccu_connection"
+        private const val CHANNEL_ID = "dash_connection"
         private const val NOTIFICATION_ID = 1
         /** Separate, alerting channel: the rider must actually notice these, unlike the ongoing status one. */
-        private const val ALERT_CHANNEL_ID = "bccu_alerts"
+        private const val ALERT_CHANNEL_ID = "dash_alerts"
         private const val NOTIFICATION_CLEAR_DELAY_MS = 5000L
         /** The dash's bottom banner shows at most 16 characters. */
         // The protocol accepts 16 chars but the Gen-3 banner's viewport clips at
@@ -143,8 +142,6 @@ class BccuConnectionService : LifecycleService() {
         private val _connectionState = MutableStateFlow(ConnectionState.DISCONNECTED)
         val connectionState: StateFlow<ConnectionState> = _connectionState
 
-        private val _buttonEvents = MutableSharedFlow<BccuProtocol.HandlebarButton>(extraBufferCapacity = 8)
-        val buttonEvents: SharedFlow<BccuProtocol.HandlebarButton> = _buttonEvents
 
 
         private val _navNotificationText = MutableStateFlow<String?>(null)
@@ -158,18 +155,7 @@ class BccuConnectionService : LifecycleService() {
         private val _signalRssi = MutableStateFlow<Int?>(null)
         val signalRssi: StateFlow<Int?> = _signalRssi
 
-        /** Latest decoded vehicle telemetry values by datapoint name (e.g. "ECU_Engine_Rpm" -> "4200 rpm"). Empty if the bike doesn't expose the PRPC service. */
-        private val _telemetry = MutableStateFlow<Map<String, String>>(emptyMap())
-        val telemetry: StateFlow<Map<String, String>> = _telemetry
 
-        /**
-         * What kind of dash we're connected to (detected model/generation +
-         * capability flags). Null until services are discovered. Lets the UI
-         * show the auto-detected model and lets us adapt to non-Gen-3 units
-         * instead of silently failing. See [VehicleProfile].
-         */
-        private val _vehicleProfile = MutableStateFlow<VehicleProfile?>(null)
-        val vehicleProfile: StateFlow<VehicleProfile?> = _vehicleProfile
 
         /** Live TVS cluster telemetry (speed/RPM/gear/odo/fuel) - drives the Live Dash + ride recorder. */
         private val _tvsTelemetry = MutableStateFlow(TvsProtocol.Telemetry())
@@ -193,7 +179,7 @@ class BccuConnectionService : LifecycleService() {
         }
 
         fun start(context: Context, deviceAddress: String) {
-            val intent = Intent(context, BccuConnectionService::class.java)
+            val intent = Intent(context, DashBleService::class.java)
                 .putExtra(EXTRA_DEVICE_ADDRESS, deviceAddress)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -203,13 +189,13 @@ class BccuConnectionService : LifecycleService() {
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, BccuConnectionService::class.java))
+            context.stopService(Intent(context, DashBleService::class.java))
         }
 
         // Simple same-process bridge so other components (notification listener,
         // controller state machine) can reach the running service instance
         // without binder/messenger plumbing. Null when the service isn't running.
-        private var runningInstance: BccuConnectionService? = null
+        private var runningInstance: DashBleService? = null
 
         /** True while the connection service is alive (its own process component, not just the app). */
         val isRunning: Boolean get() = runningInstance != null
@@ -277,7 +263,7 @@ class BccuConnectionService : LifecycleService() {
             )
         }
 
-        fun sendNotificationIfRunning(text: String, icon: BccuProtocol.NotificationIcon) {
+        fun sendNotificationIfRunning(text: String, icon: DashProtocol.NotificationIcon) {
             runningInstance?.sendNotification(text, icon)
         }
 
@@ -299,23 +285,6 @@ class BccuConnectionService : LifecycleService() {
 
         /** Broadcast the Activity listens for, so the UI closes with the service. */
         const val ACTION_IDLE_SHUTDOWN = "com.tvsdash.app.IDLE_SHUTDOWN"
-
-        /**
-         * Open the remote's mode picker from the UI (the home grid's Remote
-         * tile), the same overlay a long-press of UP raises on the bars.
-         */
-        fun showModeOverlayIfRunning() {
-            runningInstance?.showModeOverlay()
-        }
-
-        /** Which mode the handlebar buttons are in right now, for the Remote tile's sub-status. */
-        fun remoteModeLabel(context: Context): String =
-            when (AppSettings(context).remoteMode) {
-                AppSettings.MODE_CONTROLLER -> "Controller"
-                AppSettings.MODE_MUSIC -> "Music"
-                AppSettings.MODE_INTERCOM -> "Intercom"
-                else -> "Bike (off)"
-            }
 
         /** Low-priority live status (overspeed readout): yields to any message currently on the banner. */
         fun sendSpeedBannerIfRunning(text: String) {
@@ -350,7 +319,7 @@ class BccuConnectionService : LifecycleService() {
         /** Broadcast the running MainActivity listens for to finish its task on notification-exit. */
         const val ACTION_FINISH_ACTIVITY = "com.tvsdash.app.action.FINISH_ACTIVITY"
 
-        fun sendTurnIconIfRunning(icon: BccuProtocol.TurnIcon) {
+        fun sendTurnIconIfRunning(icon: DashProtocol.TurnIcon) {
             runningInstance?.sendTurnIcon(icon)
         }
 
@@ -388,14 +357,7 @@ class BccuConnectionService : LifecycleService() {
 
     private var gatt: BluetoothGatt? = null
     private var currentDeviceAddress: String? = null
-    private var tempIv: ByteArray? = null
-    private var tempSecret: ByteArray? = null
-    private var sessionKeys: List<ByteArray>? = null
-    private var activeSessionKey: ByteArray? = null
     private var lastRcmMask: Int = 0
-    /** Calibration timing: when the RCM mask last changed, and when each button was last pressed. */
-    private var lastRcmChangeMs: Long = 0
-    private val rcmPressAtMs = java.util.EnumMap<BccuProtocol.HandlebarButton, Long>(BccuProtocol.HandlebarButton::class.java)
     private var clearJob: Job? = null
     private var marqueeJob: Job? = null
     /**
@@ -412,7 +374,7 @@ class BccuConnectionService : LifecycleService() {
     /** Edge-trigger so the arrival banner fires once per route, not on every repost. */
     @Volatile private var arrivalAnnounced = false
     private var guidanceClearJob: Job? = null
-    private var lastNotificationIcon: BccuProtocol.NotificationIcon = BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT
+    private var lastNotificationIcon: DashProtocol.NotificationIcon = DashProtocol.NotificationIcon.NOTIFICATION_WAYPOINT
     private var rssiJob: Job? = null
     private var reconnectWatchdogJob: Job? = null
     private var handshakeTimeoutJob: Job? = null
@@ -423,13 +385,6 @@ class BccuConnectionService : LifecycleService() {
     @Volatile private var scanning: Boolean = false
     @Volatile private var scanTargetAddress: String? = null
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private var modeOverlay: com.tvsdash.app.controller.RemoteModeOverlay? = null
-
-    private var prpcAvailable = false
-    private var telemetrySchema: List<Datapoint>? = null
-    private var telemetrySid: Int = 0
-    private fun nextSid(): Int { telemetrySid = (telemetrySid + 1) and 0xFF; return telemetrySid }
-
     // Guarded by gattQueueLock: ops are enqueued/finished on BLE binder threads
     // while teardown paths (adapter-off receiver, watchdog, handshake recovery)
     // clear the queue from the main thread - ArrayDeque is not thread-safe.
@@ -509,7 +464,6 @@ class BccuConnectionService : LifecycleService() {
         AppLogger.log("TVS", "apache112 cluster detected - subscribing 5501 + START handshake on 5502")
         // A mid-ride link drop must not zero the trip: only a long absence starts a new ride.
         if (System.currentTimeMillis() - _tvsTelemetry.value.lastRxMs > 10 * 60_000L) com.tvsdash.app.analytics.LiveRideStats.reset()
-        _vehicleProfile.value = null
         g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
         enableNotification(TvsProtocol.CHAR_NOTIFY)
         val s = AppSettings(this)
@@ -702,7 +656,7 @@ class BccuConnectionService : LifecycleService() {
                 }
                 if (p != null) {
                     var l1 = navLine1
-                    val scroll = l1.length > TvsProtocol.NAV_TEXT_MAX && AppSettings(this@BccuConnectionService).marqueeEnabled
+                    val scroll = l1.length > TvsProtocol.NAV_TEXT_MAX && AppSettings(this@DashBleService).marqueeEnabled
                     if (scroll) {
                         val loop = l1 + MARQUEE_GAP
                         l1 = (loop + loop).substring(navScroll % loop.length, navScroll % loop.length + TvsProtocol.NAV_TEXT_MAX)
@@ -739,8 +693,8 @@ class BccuConnectionService : LifecycleService() {
         val text = asciiClean(raw)
         val now = System.currentTimeMillis()
         when (uuid) {
-            BccuProtocol.TURN_DISTANCE -> TvsProtocol.parseMeters(text)?.let { navMeters = it }
-            BccuProtocol.TURN_ROAD -> {
+            DashProtocol.TURN_DISTANCE -> TvsProtocol.parseMeters(text)?.let { navMeters = it }
+            DashProtocol.TURN_ROAD -> {
                 navLine1 = TvsProtocol.roadOnly(text)
                 val fromText = TvsProtocol.pictoFromText(text)
                 // "Arrive at …" / "destination" always wins: the icon classifier
@@ -748,11 +702,11 @@ class BccuConnectionService : LifecycleService() {
                 if (fromText == TvsProtocol.P_DESTINATION) { navPicto = fromText; markArrivalApproach() }
                 else if (now - lastIconMs > 3_000) fromText?.let { navPicto = it }
             }
-            BccuProtocol.TURN_INFO -> navLine2 = text
-            BccuProtocol.REMAINING_DISTANCE -> { TvsProtocol.parseMeters(text)?.let { navRemainingM = it }; return }
+            DashProtocol.TURN_INFO -> navLine2 = text
+            DashProtocol.REMAINING_DISTANCE -> { TvsProtocol.parseMeters(text)?.let { navRemainingM = it }; return }
             else -> return
         }
-        if (navPicto == null && text.isNotBlank() && (uuid == BccuProtocol.TURN_DISTANCE || uuid == BccuProtocol.TURN_ROAD)) {
+        if (navPicto == null && text.isNotBlank() && (uuid == DashProtocol.TURN_DISTANCE || uuid == DashProtocol.TURN_ROAD)) {
             navPicto = TvsProtocol.P_STRAIGHT
             AppLogger.log("Dash", "TVS nav: no icon yet - starting with straight + text")
         }
@@ -883,7 +837,7 @@ class BccuConnectionService : LifecycleService() {
             do {
                 for (pg in pages) {
                     bannerUntilMs = System.currentTimeMillis() + pageMs + 400
-                    writeNotificationFrame(pg, BccuProtocol.NotificationIcon.INFORMATION, BccuProtocol.Visibility.FULL)
+                    writeNotificationFrame(pg, DashProtocol.NotificationIcon.INFORMATION, DashProtocol.Visibility.FULL)
                     delay(pageMs)
                     if (navActive() && navMeters < NAV_QUIET_METERS) break
                 }
@@ -947,27 +901,6 @@ class BccuConnectionService : LifecycleService() {
         }
         startNoVehicleWatchdog()
         if (com.tvsdash.app.BuildConfig.DEBUG) registerTvsDebugReceiver()
-        // A hold that loses the dash link never sees its release edge. Watch the
-        // state itself rather than the four places that set DISCONNECTED, so a
-        // fifth one added later is covered too.
-        lifecycleScope.launch {
-            _connectionState.collect { state ->
-                if (state != ConnectionState.AUTHENTICATED) {
-                    pttConsumedPress = false
-                    releaseBikePtt("dash link ${state.name.lowercase()}")
-                }
-            }
-        }
-        // Debug-only: `adb shell am broadcast -a com.tvsdash.app.DEBUG_MODE_OVERLAY`
-        // shows the handlebar mode picker without a bike, to verify it renders.
-        if (com.tvsdash.app.BuildConfig.DEBUG) {
-            val r = object : android.content.BroadcastReceiver() {
-                override fun onReceive(c: Context?, i: Intent?) { showModeOverlay() }
-            }
-            val f = android.content.IntentFilter("com.tvsdash.app.DEBUG_MODE_OVERLAY")
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, Context.RECEIVER_EXPORTED)
-            else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(r, f)
-        }
     }
 
     private var adapterStateReceiver: android.content.BroadcastReceiver? = null
@@ -1041,7 +974,6 @@ class BccuConnectionService : LifecycleService() {
                         gatt = null
                         rssiJob?.cancel(); rssiJob = null
                         handshakeTimeoutJob?.cancel(); handshakeTimeoutJob = null
-                        tempIv = null; tempSecret = null; sessionKeys = null; activeSessionKey = null
                         stopTvsSession()
                         clearGattQueue()
                         _signalRssi.value = null
@@ -1051,7 +983,7 @@ class BccuConnectionService : LifecycleService() {
                     BluetoothAdapter.STATE_ON -> {
                         AppLogger.log("BLE", "Bluetooth adapter turned ON - resuming reconnect scan")
                         updateForegroundNotification("Reconnecting…")
-                        val addr = AppSettings(this@BccuConnectionService).bondedDeviceAddress
+                        val addr = AppSettings(this@DashBleService).bondedDeviceAddress
                         if (addr != null && gatt == null) startBleScan(addr)
                     }
                 }
@@ -1075,7 +1007,7 @@ class BccuConnectionService : LifecycleService() {
             while (true) {
                 delay(RECONNECT_WATCHDOG_MS)
                 try {
-                    val address = AppSettings(this@BccuConnectionService).bondedDeviceAddress ?: continue
+                    val address = AppSettings(this@DashBleService).bondedDeviceAddress ?: continue
                     if (_connectionState.value == ConnectionState.AUTHENTICATED) continue
                     val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
                     if (adapter == null || !adapter.isEnabled) continue
@@ -1091,7 +1023,7 @@ class BccuConnectionService : LifecycleService() {
                     } else if (_connectionState.value == ConnectionState.CONNECTING &&
                         System.currentTimeMillis() - connectingSinceMs > STUCK_CONNECTING_MS
                     ) {
-                        if (tempIv != null && !AppSettings(this@BccuConnectionService).hasPairedBefore(address)) {
+                        if (false) {
                             // A FIRST-pair handshake is genuinely in progress (m1
                             // arrived) - the rider may be confirming the "add
                             // device" prompt on the dash, which takes >45s. The
@@ -1112,7 +1044,6 @@ class BccuConnectionService : LifecycleService() {
                         gatt = null
                         clearGattQueue()
                         handshakeTimeoutJob?.cancel(); handshakeTimeoutJob = null
-                        tempIv = null; tempSecret = null; sessionKeys = null; activeSessionKey = null
                         startBleScan(address)
                     }
                 } catch (e: Exception) {
@@ -1146,7 +1077,7 @@ class BccuConnectionService : LifecycleService() {
                 if (dev.address?.uppercase() != target) return
                 // The 10 s grace is for the KTM dash's slow pairing manager; the
                 // TVS cluster streams as soon as it advertises, so reconnect fast.
-                val settle = if (AppSettings(this@BccuConnectionService).bondedDeviceName?.startsWith("TVS", true) == true) 1_000L else CONNECT_SETTLE_MS
+                val settle = if (AppSettings(this@DashBleService).bondedDeviceName?.startsWith("TVS", true) == true) 1_000L else CONNECT_SETTLE_MS
                 AppLogger.log("BLE", "Scan: found bike ${dev.address} (rssi=${result.rssi}) - connecting in ${settle}ms")
                 stopBleScan()
                 if (gatt != null || settleJob?.isActive == true) return
@@ -1247,7 +1178,6 @@ class BccuConnectionService : LifecycleService() {
 
     override fun onDestroy() {
         AppLogger.log("BLE", "Service destroyed")
-        releaseBikePtt("service destroyed")
         adapterStateReceiver?.let { runCatching { unregisterReceiver(it) } }
         adapterStateReceiver = null
         speedMonitor?.stop(); speedMonitor = null
@@ -1256,7 +1186,6 @@ class BccuConnectionService : LifecycleService() {
         mediaTrackMonitor?.stop(); mediaTrackMonitor = null
         stopBleScan()
         settleJob?.cancel(); settleJob = null
-        mainHandler.post { modeOverlay?.hide(); modeOverlay = null }
         reconnectWatchdogJob?.cancel(); reconnectWatchdogJob = null
         stopTvsSession()
         gatt?.disconnect()
@@ -1294,7 +1223,7 @@ class BccuConnectionService : LifecycleService() {
         // request was an exit that actually exits, not just opens the app.
         val exitIntent = PendingIntent.getService(
             this, 1,
-            Intent(this, BccuConnectionService::class.java).setAction(ACTION_EXIT),
+            Intent(this, DashBleService::class.java).setAction(ACTION_EXIT),
             PendingIntent.FLAG_IMMUTABLE
         )
         val bike = _deviceName.value ?: AppSettings(this).bondedDeviceName ?: "your bike"
@@ -1423,7 +1352,6 @@ class BccuConnectionService : LifecycleService() {
                     _signalRssi.value = null
                     rssiJob?.cancel(); rssiJob = null
                     handshakeTimeoutJob?.cancel(); handshakeTimeoutJob = null
-                    tempIv = null; tempSecret = null; sessionKeys = null; activeSessionKey = null
                     clearGattQueue()
                     // Release the old GATT client fully before requesting a new
                     // one - reusing a disconnected BluetoothGatt is a known source
@@ -1439,7 +1367,7 @@ class BccuConnectionService : LifecycleService() {
                     // Scanning is the reliable signal that the dash is actually back.
                     lifecycleScope.launch {
                         delay(1500)
-                        val addr = AppSettings(this@BccuConnectionService).bondedDeviceAddress
+                        val addr = AppSettings(this@DashBleService).bondedDeviceAddress
                         if (addr != null && gatt == null) startBleScan(addr)
                     }
                 }
@@ -1451,36 +1379,12 @@ class BccuConnectionService : LifecycleService() {
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
             try {
                 AppLogger.log("BLE", "onServicesDiscovered status=$status, ${g.services.size} services")
-                dumpGattTable(g)
-
                 if (g.getService(TvsProtocol.SERVICE) != null) {
                     startTvsSession(g)
                     return
                 }
-
-                // Auto-detect which dash this is (model + capability set) before
-                // we assume the Gen-3 layout. Built from the live GATT table so
-                // it's correct for whatever bike is actually on the other end.
-                val profile = VehicleProfile.fromGatt(g, _deviceName.value)
-                _vehicleProfile.value = profile
-                prpcAvailable = profile.hasModernPrpc
-                AppLogger.log("BLE", "Detected dash: ${profile.describe()}")
-
-                val mainService = g.getService(BccuProtocol.MAIN_SERVICE)
-                if (mainService == null) {
-                    // Not the Gen-3 legacy-ETBT layout we drive. Rather than the
-                    // old silent bail (rider saw "handshaking" forever with no
-                    // clue why), say so plainly AND capture the full service table
-                    // so an unsupported bike (field reports: 1290/890) can be
-                    // diagnosed from the exported log. We keep the link so the
-                    // dump is complete, but there's no legacy auth path here.
-                    AppLogger.log("BLE", "!! MAIN_SERVICE (0700) absent - this dash isn't a legacy-ETBT BCCU unit")
-                    AppLogger.log("BLE", "   Capabilities: ${profile.describe()}")
-                    logUnsupportedGattDump(g)
-                    updateForegroundNotification("Unsupported dash — see Logs")
-                    return
-                }
-                g.requestMtu(517)
+                AppLogger.log("BLE", "!! No TVS SmartXonnect service (5500) on this dash - unsupported")
+                updateForegroundNotification("Unsupported dash — see Logs")
             } catch (e: Exception) {
                 AppLogger.log("BLE", "!! onServicesDiscovered threw: $e")
             }
@@ -1489,16 +1393,6 @@ class BccuConnectionService : LifecycleService() {
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
             try {
                 AppLogger.log("BLE", "onMtuChanged mtu=$mtu status=$status")
-                if (g.getService(TvsProtocol.SERVICE) != null) return
-                if (g.getService(BccuProtocol.MAIN_SERVICE) == null) {
-                    // MTU event raced ahead of service discovery (seen on a reused
-                    // ACL, field log 19:17:15). onServicesDiscovered's requestMtu
-                    // lands us here again once the services actually exist.
-                    AppLogger.log("BLE", "MTU changed before services discovered - deferring CCCD setup")
-                    return
-                }
-                g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-                enableIndication(BccuProtocol.AUTH_REQUEST)
             } catch (e: Exception) {
                 AppLogger.log("BLE", "!! onMtuChanged threw: $e")
             }
@@ -1553,9 +1447,7 @@ class BccuConnectionService : LifecycleService() {
         @Suppress("DEPRECATION")
         override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
             try {
-                val data = c.value ?: ByteArray(0)
-                if (status == BluetoothGatt.GATT_SUCCESS) captureDeviceInfo(c.uuid, data)
-                logProbeValue(readLabel(c, status), data)
+                // TVS: reads aren't used (telemetry arrives via notify).
             } catch (e: Exception) {
                 AppLogger.log("Probe", "!! onCharacteristicRead threw: $e")
             } finally {
@@ -1565,8 +1457,7 @@ class BccuConnectionService : LifecycleService() {
 
         override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
             try {
-                if (status == BluetoothGatt.GATT_SUCCESS) captureDeviceInfo(c.uuid, value)
-                logProbeValue(readLabel(c, status), value)
+                // TVS: reads aren't used (telemetry arrives via notify).
             } catch (e: Exception) {
                 AppLogger.log("Probe", "!! onCharacteristicRead threw: $e")
             } finally {
@@ -1587,33 +1478,7 @@ class BccuConnectionService : LifecycleService() {
     }
 
     private fun handleIncoming(uuid: java.util.UUID, value: ByteArray) {
-        when (uuid) {
-            TvsProtocol.CHAR_NOTIFY -> handleTvsNotify(value)
-            BccuProtocol.AUTH_REQUEST -> handleAuthMessage(value)
-            BccuProtocol.RCM_REMOTE_CONTROL -> handleRcm(value)
-            BccuProtocol.TBT_NAV_REQUEST -> handleNavRequest(value)
-            BccuProtocol.PRPC_NOTIFICATION -> handlePrpcNotification(value)
-            BccuProtocol.PRPC_RESPONSE -> handlePrpcResponse(value)
-            BccuProtocol.BASE_VIN -> {
-                // VIN pushed on 0002 after we wrote the GET_VIN_REQUEST. Decrypt
-                // on the data plane (framed) and log both raw and decoded.
-                logProbeValue("NOTIFY VIN 0002", value)
-                val key = activeSessionKey; val iv = tempIv
-                if (key != null && iv != null) {
-                    runCatching { BccuCrypto.decryptData(value, key, iv) }.onSuccess {
-                        AppLogger.log("Probe", "  VIN decoded: \"${printableAscii(it)}\"")
-                    }
-                }
-            }
-            else -> {
-                // Undocumented services 0200/0300 - log whatever they push (raw
-                // plus decrypt attempts) so we can reverse-engineer them.
-                val s = uuid.toString()
-                if (s.startsWith("71ced1ac-020") || s.startsWith("71ced1ac-030")) {
-                    logProbeValue("NOTIFY $uuid", value)
-                }
-            }
-        }
+        if (uuid == TvsProtocol.CHAR_NOTIFY) handleTvsNotify(value)
     }
 
     private fun readLabel(c: BluetoothGattCharacteristic, status: Int): String {
@@ -1627,20 +1492,6 @@ class BccuConnectionService : LifecycleService() {
      * UTF-8 string into the live [vehicleProfile] so the detected model refines
      * from "BCCU dash" to the real model string as the reads complete.
      */
-    private fun captureDeviceInfo(uuid: java.util.UUID, value: ByteArray) {
-        val known = uuid == VehicleProfile.MODEL_NUMBER ||
-            uuid == VehicleProfile.FIRMWARE_REVISION ||
-            uuid == VehicleProfile.SOFTWARE_REVISION ||
-            uuid == VehicleProfile.HARDWARE_REVISION ||
-            uuid == VehicleProfile.MANUFACTURER_NAME
-        if (!known) return
-        val text = value.toString(Charsets.UTF_8).trim().trim(' ')
-        if (text.isEmpty()) return
-        val current = _vehicleProfile.value ?: VehicleProfile()
-        _vehicleProfile.value = current.withDeviceInfo(uuid, text)
-        AppLogger.log("BLE", "Device info $uuid = \"$text\" -> ${_vehicleProfile.value?.generationLabel}")
-    }
-
     private fun printableAscii(data: ByteArray): String =
         data.map { b -> val c = b.toInt() and 0xFF; if (c in 32..126) c.toChar() else '.' }.joinToString("")
 
@@ -1652,161 +1503,11 @@ class BccuConnectionService : LifecycleService() {
      * is the real framing. Attempted with the active session key (data plane)
      * and, failing that, the handshake temp secret, in both framed and raw modes.
      */
-    private fun logProbeValue(label: String, data: ByteArray) {
-        AppLogger.log("Probe", "$label (${data.size}B): ${BccuCrypto.hex(data)}  \"${printableAscii(data)}\"")
-        val iv = tempIv ?: return
-        if (data.isEmpty() || data.size % 16 != 0) return // not AES-CBC ciphertext
-        val keys = listOfNotNull(
-            activeSessionKey?.let { "session" to it },
-            tempSecret?.let { "tempSecret" to it },
-        )
-        for ((name, key) in keys) {
-            runCatching { BccuCrypto.decryptData(data, key, iv) }.onSuccess {
-                AppLogger.log("Probe", "  decrypt[$name,framed] (${it.size}B): ${BccuCrypto.hex(it)}  \"${printableAscii(it)}\"")
-            }
-            runCatching { BccuCrypto.decryptControl(data, key, iv) }.onSuccess {
-                AppLogger.log("Probe", "  decrypt[$name,raw]   (${it.size}B): ${BccuCrypto.hex(it)}  \"${printableAscii(it)}\"")
-            }
-        }
-    }
-
-    private fun handleAuthMessage(value: ByteArray) {
-        val iv = tempIv
-        val secret = tempSecret
-
-        if (iv == null || secret == null) {
-            if (value.size < 16) return
-            AppLogger.log("Auth", "Received m1 (bike nonce)")
-            val m1 = value.copyOfRange(0, 16)
-            val m2 = BccuCrypto.randomNonce()
-            val (newIv, newSecret) = BccuCrypto.computeTempIvAndSecret(m1, m2)
-            tempIv = newIv
-            tempSecret = newSecret
-            writeCharacteristic(BccuProtocol.AUTH_REPLY, m2)
-            return
-        }
-
-        val decrypted = try {
-            BccuCrypto.decryptControl(value, secret, iv)
-        } catch (e: Exception) {
-            AppLogger.log("Auth", "!! Failed to decrypt control message: ${e.message}")
-            return
-        }
-        if (decrypted.size < 3) return
-        val cmd = decrypted[2].toInt() and 0xFF
-
-        when {
-            cmd == BccuProtocol.CMD_HELLO -> {
-                val address = currentDeviceAddress
-                val settings = AppSettings(this@BccuConnectionService)
-                val known = address != null && settings.hasPairedBefore(address)
-                val pool = address?.let { settings.loadKeyPool(it) }
-                // Known-device silent reconnect (EXPERIMENT 2026-07-18). BCCU spec
-                // §2: a device that holds the persisted 16-key pool replies
-                // GENERATE_KEYS (cmd 1); the dash then goes straight to key-select
-                // (cmd 16-31) against that stored pool - no re-derive, no "add
-                // device" prompt. We preload the persisted pool so the key-select
-                // ACK uses it. Only on the FIRST attempt of a cycle: if it stalls
-                // (handshakeRecoveries>0) the stored pool is likely stale (dash
-                // reset / forgot us), so fall back to echoing HELLO, which lets the
-                // dash prompt for a genuine manual re-pair.
-                if (known && pool != null && handshakeRecoveries == 0) {
-                    sessionKeys = pool
-                    AppLogger.log("Auth", "cmd=HELLO (known bike $address) - have persisted key pool, replying GENERATE_KEYS for silent reconnect")
-                    replyControl(BccuProtocol.CMD_GENERATE_KEYS)
-                } else {
-                    val why = when {
-                        !known -> "new"
-                        pool == null -> "known, no stored pool"
-                        else -> "known, retrying after stall"
-                    }
-                    AppLogger.log("Auth", "cmd=HELLO ($why bike $address) - echoing HELLO; dash decides whether to prompt")
-                    replyControl(BccuProtocol.CMD_HELLO)
-                }
-            }
-            cmd == BccuProtocol.CMD_GENERATE_KEYS -> {
-                // The dash asked us to (re)derive this session's pool - the
-                // first-pairing / manual-re-pair path. Derive, persist as the
-                // long-term pool for this bike (so future cold boots can take the
-                // silent known-device path above), then reply.
-                AppLogger.log("Auth", "cmd=GENERATE_KEYS, deriving session keys")
-                val mirrored = BccuCrypto.buildMirrored(decrypted)
-                val keys = BccuCrypto.deriveSessionKeys(decrypted, mirrored, iv, secret)
-                sessionKeys = keys
-                currentDeviceAddress?.let { AppSettings(this@BccuConnectionService).saveKeyPool(it, keys) }
-                replyControl(2)
-            }
-            cmd in 16..31 -> {
-                val keyIndex = cmd and 0x0F
-                val keys = sessionKeys
-                if (keys == null || keyIndex >= keys.size) {
-                    AppLogger.log("Auth", "!! Bike selected key index $keyIndex but no key pool yet")
-                    return
-                }
-                activeSessionKey = keys[keyIndex]
-                replyControl(BccuProtocol.CMD_KEY_ACK_BASE or keyIndex)
-                if (_connectionState.value != ConnectionState.AUTHENTICATED) {
-                    AppLogger.log("Auth", ">>> AUTHENTICATED <<< (key index $keyIndex)")
-                    handshakeTimeoutJob?.cancel(); handshakeTimeoutJob = null
-                    handshakeRecoveries = 0
-                    stopBleScan()
-                    _connectionState.value = ConnectionState.AUTHENTICATED
-                    currentDeviceAddress?.let {
-                        val s = AppSettings(this@BccuConnectionService)
-                        s.markPairedBefore(it)
-                        // Read straight back so a future "first time pairing" log
-                        // unambiguously means the flag failed to persist (vs. a
-                        // genuine first run) - narrows the reconnect-prompt bug.
-                        AppLogger.log("Auth", "markPairedBefore($it) persisted=${s.hasPairedBefore(it)}")
-                        // Self-heal the saved bike name from the live device. The
-                        // R22 encrypted->plain migration could carry a STALE name
-                        // (field: banner showed "<rider>'s JBL" instead of KTM3638);
-                        // once we're authenticated we KNOW this MAC is the bike, so
-                        // adopt its real advertised name and let the detected model
-                        // stand in if the radio never reported one.
-                        val liveName = gatt?.device?.name?.takeIf { n -> n.isNotBlank() }
-                        val label = liveName ?: _vehicleProfile.value?.generationLabel
-                        if (label != null && label != s.bondedDeviceName) {
-                            s.bondedDeviceName = label
-                            _deviceName.value = label
-                            AppLogger.log("Auth", "Refreshed bonded bike name -> \"$label\"")
-                        }
-                    }
-                    updateForegroundNotification("Connected")
-                    enableIndication(BccuProtocol.RCM_REMOTE_CONTROL)
-                    enableNotification(BccuProtocol.TBT_NAV_REQUEST)
-                    sendNavigationState(guidanceOn = true, gpsIconOn = true)
-                    startRssiPolling()
-                    sendGreeting()
-                    probeVehicleInfo()
-                    if (prpcAvailable) tryStartTelemetry()
-                }
-            }
-        }
-    }
-
-    /**
-     * Watchdog for a handshake that never completes, armed the moment the link
-     * comes up. The budget spans link-up -> AUTHENTICATED: a bonded dash gets
-     * there in ~3s, but right after ignition-on its pairing manager can lag its
-     * radio - it sends m1/HELLO then goes silent (or, on a reused ACL, never
-     * sends m1 at all) - and the only cure is a clean link drop + a genuinely
-     * fresh connection. Recovery goes through SCAN, never a direct connect: the
-     * dash only advertises once the old ACL is truly gone, so "found in scan"
-     * guarantees the next connection restarts auth with a fresh m1. (A direct
-     * connect 1.5s after close() was field-observed re-attaching to the
-     * still-live ACL in 78ms: no m1, no auth, dead until ignition-off.) There
-     * is no retry cap - each cycle is cheap and self-paced by the dash's own
-     * advertising, and capping it left a stalled dash permanently unrecovered.
-     * We deliberately do NOT clear the pairing: the dash owns the prompt
-     * decision from its own bond memory, so forgetting our flag only risks a
-     * needless "add device" prompt.
-     */
     private fun startHandshakeTimeout() {
         handshakeTimeoutJob?.cancel()
         handshakeTimeoutJob = lifecycleScope.launch {
             val addr = currentDeviceAddress ?: return@launch
-            val known = AppSettings(this@BccuConnectionService).hasPairedBefore(addr)
+            val known = AppSettings(this@DashBleService).hasPairedBefore(addr)
             val budget = if (known) HANDSHAKE_TIMEOUT_KNOWN_MS else HANDSHAKE_TIMEOUT_FIRST_PAIR_MS
             delay(budget)
             if (_connectionState.value == ConnectionState.AUTHENTICATED) return@launch
@@ -1824,322 +1525,12 @@ class BccuConnectionService : LifecycleService() {
             // behind it forever (the stale-GATT guard means the late
             // DISCONNECTED callback no longer clears the queue for us).
             clearGattQueue()
-            tempIv = null; tempSecret = null; sessionKeys = null; activeSessionKey = null
             _connectionState.value = ConnectionState.DISCONNECTED
             delay(cooldown)
             if (gatt == null) startBleScan(addr)
         }
     }
 
-    private fun handleRcm(value: ByteArray) {
-        val iv = tempIv
-        val key = activeSessionKey
-        if (iv == null || key == null) return
-        // Raw AES decrypt, no unframe() - confirmed from c8.k.d() in the official app.
-        val decoded = try {
-            BccuCrypto.decryptControl(value, key, iv)
-        } catch (e: Exception) {
-            return
-        }
-        val rcm = BccuProtocol.parseRcmValue(decoded)
-        // Only trust the button bits when the controller reports ACTIVE
-        // (byte[16]==0xFF, BCCU_BLE_PROTOCOL.md §6). Inactive frames carry
-        // stale/garbage bytes; the old code treated them as presses, producing
-        // phantom multi-button gestures (SET+BACK+DOWN flipping every ~150ms)
-        // that hijacked the mode picker and made the gamepad unusable
-        // (field log 20260718_184618, ~20:06). Treat inactive as "all released".
-        val mask = if (rcm.active) {
-            rcm.pressed.entries.fold(0) { acc, e -> if (e.value) acc or (1 shl e.key.bitIndex) else acc }
-        } else 0
-
-        // Calibration instrumentation: log EVERY RCM notification with a precise
-        // timestamp (AppLogger stamps ms), the raw decoded bytes, the active flag
-        // and the full pressed-button set. This is what lets us measure, from the
-        // log alone, press DURATION (press->release gap), whether the dash repeats
-        // while a button is held, and the interval between rapid multi-clicks.
-        val now = android.os.SystemClock.elapsedRealtime()
-        val dtMask = if (lastRcmMask != mask) now - lastRcmChangeMs else 0
-        // Only when the mask actually CHANGED. The dash streams RCM
-        // indications continuously (~7-10 Hz) whether or not a button moved,
-        // and this line builds a binary string, a joinToString and a hex dump
-        // before handing it to the logger - so unconditionally it was a
-        // sustained allocation load for the whole ride that told us nothing
-        // the state-change lines below don't already say.
-        if (lastRcmMask != mask) {
-            val pressedNames = BccuProtocol.HandlebarButton.entries
-                .filter { (mask shr it.bitIndex) and 1 == 1 }
-                .joinToString("+") { it.name }.ifEmpty { "none" }
-            AppLogger.log("RCMcal", "notif active=${rcm.active} mask=0b${Integer.toBinaryString(mask).padStart(4, '0')} pressed=[$pressedNames] raw=${BccuCrypto.hex(decoded)} dSinceChange=${dtMask}ms")
-        }
-
-        for (button in BccuProtocol.HandlebarButton.entries) {
-            val wasPressed = (lastRcmMask shr button.bitIndex) and 1 == 1
-            val isPressed = (mask shr button.bitIndex) and 1 == 1
-            if (!wasPressed && isPressed) {
-                rcmPressAtMs[button] = now
-                AppLogger.log("RCMcal", "PRESS   ${button.name}")
-                // While the mode picker is up it's driven directly on PRESS (snappy
-                // menu feel); mark the button so its RELEASE isn't also recognised
-                // as a gesture.
-                if (modeOverlay?.isShowing == true) {
-                    overlayConsumed.add(button)
-                    mainHandler.post { driveOverlay(button) }
-                } else if (button == BccuProtocol.HandlebarButton.SET &&
-                    AppSettings(this).remoteMode == AppSettings.MODE_INTERCOM
-                ) {
-                    // Push-to-talk acts on the raw PRESS edge, not a recognised
-                    // gesture: gestures only fire on RELEASE, which for "hold to
-                    // talk" is exactly backwards. Same consume-the-pair shape as
-                    // the picker above, so the release can't become a gesture.
-                    pttConsumedPress = true
-                    mainHandler.post { bikePushToTalk(down = true) }
-                }
-            } else if (wasPressed && !isPressed) {
-                val heldMs = rcmPressAtMs[button]?.let { now - it } ?: 0L
-                AppLogger.log("RCMcal", "RELEASE ${button.name} held=${heldMs}ms")
-                if (overlayConsumed.remove(button)) {
-                    // this press was driving the overlay - don't emit a gesture
-                } else if (button == BccuProtocol.HandlebarButton.SET && pttConsumedPress) {
-                    // Keyed on the press having been push-to-talk, not on the
-                    // current mode: a mode change mid-hold must still release.
-                    pttConsumedPress = false
-                    mainHandler.post { bikePushToTalk(down = false) }
-                } else {
-                    // All gestures register on RELEASE (rider's spec). Recognise
-                    // single/double/long on the main thread.
-                    mainHandler.post { recognizeRelease(button, heldMs) }
-                }
-            }
-        }
-        if (lastRcmMask != mask) lastRcmChangeMs = now
-        lastRcmMask = mask
-    }
-
-    // --- Gesture recognition (single / double / long, all decided on release) ---
-
-    /** Runnables for a short press awaiting a possible second click, per button. */
-    private val pendingSingle =
-        java.util.EnumMap<BccuProtocol.HandlebarButton, Runnable>(BccuProtocol.HandlebarButton::class.java)
-    /** Buttons whose current press is being consumed by the mode-picker overlay. */
-    private val overlayConsumed =
-        java.util.EnumSet.noneOf(BccuProtocol.HandlebarButton::class.java)
-
-    /** Only buttons that actually have a double-click action wait for the double
-     * window; everything else fires immediately on release so the D-pad stays snappy. */
-    private fun canDouble(button: BccuProtocol.HandlebarButton): Boolean =
-        when (AppSettings(this).remoteMode) {
-            // SET now has single (right), double (select) AND long (long-click),
-            // so it must wait the double window. BACK has single (left) + double (back).
-            AppSettings.MODE_CONTROLLER ->
-                button == BccuProtocol.HandlebarButton.BACK || button == BccuProtocol.HandlebarButton.SET
-            AppSettings.MODE_MUSIC ->
-                button == BccuProtocol.HandlebarButton.UP || button == BccuProtocol.HandlebarButton.DOWN
-            // SET never reaches here (push-to-talk consumes it on the raw edges),
-            // and UP/DOWN are volume - only BACK has single + double.
-            AppSettings.MODE_INTERCOM -> button == BccuProtocol.HandlebarButton.BACK
-            else -> false
-        }
-
-    /** Main-thread. Classify a release into SINGLE / DOUBLE / LONG and emit it. */
-    private fun recognizeRelease(button: BccuProtocol.HandlebarButton, heldMs: Long) {
-        if (heldMs >= LONG_PRESS_MS) {
-            pendingSingle.remove(button)?.let { mainHandler.removeCallbacks(it) }
-            emitGesture(button, com.tvsdash.app.controller.GestureKind.LONG)
-            return
-        }
-        val pending = pendingSingle.remove(button)
-        if (pending != null) {
-            mainHandler.removeCallbacks(pending)
-            emitGesture(button, com.tvsdash.app.controller.GestureKind.DOUBLE)
-        } else if (canDouble(button)) {
-            val r = Runnable {
-                pendingSingle.remove(button)
-                emitGesture(button, com.tvsdash.app.controller.GestureKind.SINGLE)
-            }
-            pendingSingle[button] = r
-            mainHandler.postDelayed(r, DOUBLE_CLICK_WINDOW_MS)
-        } else {
-            emitGesture(button, com.tvsdash.app.controller.GestureKind.SINGLE)
-        }
-    }
-
-    private fun emitGesture(button: BccuProtocol.HandlebarButton, kind: com.tvsdash.app.controller.GestureKind) {
-        AppLogger.log("RCMcal", "GESTURE ${button.name} $kind")
-        onHandlebarGesture(com.tvsdash.app.controller.RemoteGesture(button, kind))
-    }
-
-    /** Drive the mode-picker overlay from a raw button press (main thread). */
-    private fun driveOverlay(button: BccuProtocol.HandlebarButton) {
-        val ov = modeOverlay ?: return
-        when (button) {
-            BccuProtocol.HandlebarButton.UP -> ov.moveSelection(-1)
-            BccuProtocol.HandlebarButton.DOWN -> ov.moveSelection(+1)
-            BccuProtocol.HandlebarButton.SET -> ov.confirm()
-            BccuProtocol.HandlebarButton.BACK -> ov.hide()
-        }
-    }
-
-    /**
-     * Central routing for a recognised handlebar gesture (already classified
-     * single/double/long, on the main thread).
-     *
-     * Global, works even when the remote is OFF: long-press UP opens the mode
-     * picker (Bike-off / Controller / Music) from any screen.
-     *
-     * Otherwise the mode decides:
-     *  - OFF        : ignore everything else - the buttons belong to the bike.
-     *  - long-press DOWN (either live mode): open Google Maps.
-     *  - CONTROLLER : not in the TVS build (was the KTM accessibility gamepad).
-     *  - MUSIC      : volume / track transport here in the service.
-     */
-    private fun onHandlebarGesture(g: com.tvsdash.app.controller.RemoteGesture) {
-        val up = BccuProtocol.HandlebarButton.UP
-        val down = BccuProtocol.HandlebarButton.DOWN
-        val long = com.tvsdash.app.controller.GestureKind.LONG
-
-        if (g.button == up && g.kind == long) {
-            AppLogger.log("RCM", "Long-press UP -> open mode picker")
-            showModeOverlay()
-            return
-        }
-
-        val mode = AppSettings(this).remoteMode
-        if (mode == AppSettings.MODE_OFF) {
-            AppLogger.log("RCM", "Remote OFF - $g ignored (bike keeps its buttons)")
-            return
-        }
-
-        if (g.button == down && g.kind == long) {
-            AppLogger.log("RCM", "Long-press DOWN -> open Google Maps")
-            openGoogleMaps()
-            return
-        }
-
-        when (mode) {
-            AppSettings.MODE_MUSIC -> handleMusicGesture(g)
-            AppSettings.MODE_INTERCOM -> handleIntercomGesture(g)
-            // The KTM "control other apps" gamepad (an accessibility service) is gone in the TVS build.
-            AppSettings.MODE_CONTROLLER -> AppLogger.log("Gamepad", "Controller gesture $g ignored - gamepad mode isn't in this build")
-        }
-    }
-
-    private fun handleMusicGesture(g: com.tvsdash.app.controller.RemoteGesture) {
-        val b = g.button; val k = g.kind
-        val single = com.tvsdash.app.controller.GestureKind.SINGLE
-        val double = com.tvsdash.app.controller.GestureKind.DOUBLE
-        val media = com.tvsdash.app.audio.MediaControlBridge(this)
-        when {
-            b == BccuProtocol.HandlebarButton.UP && k == single -> adjustMusicVolume(raise = true)
-            b == BccuProtocol.HandlebarButton.DOWN && k == single -> adjustMusicVolume(raise = false)
-            b == BccuProtocol.HandlebarButton.UP && k == double -> { AppLogger.log("Music", "next track"); media.next() }
-            b == BccuProtocol.HandlebarButton.DOWN && k == double -> { AppLogger.log("Music", "previous track"); media.previous() }
-            b == BccuProtocol.HandlebarButton.SET && k == single -> { AppLogger.log("Music", "play/pause"); media.playPause() }
-        }
-    }
-
-    // --- Intercom mode: talk to the pillion from the handlebar ---
-
-    /**
-     * Set by a push-to-talk PRESS so its matching RELEASE is routed back here.
-     * Volatile: written on the BLE callback thread in handleRcm, cleared on the
-     * main thread when the link drops.
-     */
-    @Volatile private var pttConsumedPress = false
-    /** True between a successful push-to-talk press and its release. */
-    private var bikePttHeld = false
-    private val bikePttCap = Runnable { releaseBikePtt("held over ${BIKE_PTT_MAX_HOLD_MS / 1000} s - treated as stuck") }
-
-    /**
-     * UP/DOWN single = volume (the intercom plays on the media stream, so this is
-     * the pillion's voice and the music together); BACK single = step noise
-     * suppression; BACK double = end the call. SET is push-to-talk and is
-     * handled on the raw edges in [handleRcm], never here.
-     */
-    private fun handleIntercomGesture(g: com.tvsdash.app.controller.RemoteGesture) {
-        val b = g.button; val k = g.kind
-        val single = com.tvsdash.app.controller.GestureKind.SINGLE
-        val double = com.tvsdash.app.controller.GestureKind.DOUBLE
-        when {
-            b == BccuProtocol.HandlebarButton.UP && k == single -> adjustMusicVolume(raise = true)
-            b == BccuProtocol.HandlebarButton.DOWN && k == single -> adjustMusicVolume(raise = false)
-            b == BccuProtocol.HandlebarButton.BACK && k == single -> {
-                val level = com.tvsdash.intercom.IntercomRemote.cycleNoiseSuppression()
-                if (level == null) noIntercomCall("BACK") else {
-                    AppLogger.log("Intercom", "Noise suppression -> $level")
-                    sendNotification("Noise: $level", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
-                }
-            }
-            b == BccuProtocol.HandlebarButton.BACK && k == double -> {
-                releaseBikePtt("ending the call")
-                if (com.tvsdash.intercom.IntercomRemote.endCall(this)) {
-                    AppLogger.log("Intercom", "Call ended from the handlebar")
-                    sendNotification("Intercom ended", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
-                } else noIntercomCall("BACK double")
-            }
-        }
-    }
-
-    /**
-     * Hold-to-talk from the handlebar (main thread). A press with no call
-     * running says so on the dash instead of silently doing nothing - the rider
-     * can't see the phone, and "nothing happened" is indistinguishable from
-     * "the button didn't register".
-     */
-    private fun bikePushToTalk(down: Boolean) {
-        if (!down) { releaseBikePtt("SET released"); return }
-        if (!com.tvsdash.intercom.IntercomRemote.setPushToTalk(true)) {
-            noIntercomCall("SET")
-            return
-        }
-        bikePttHeld = true
-        mainHandler.removeCallbacks(bikePttCap)
-        mainHandler.postDelayed(bikePttCap, BIKE_PTT_MAX_HOLD_MS)
-        AppLogger.log("Intercom", "Push-to-talk ON (handlebar SET)")
-    }
-
-    /**
-     * Close the mic. Idempotent, and called from every way a hold can end: the
-     * release edge, the dash link dropping (no release edge will ever arrive),
-     * the service going away, ending the call, and the stuck-button cap.
-     */
-    private fun releaseBikePtt(reason: String) {
-        if (!bikePttHeld) return
-        bikePttHeld = false
-        mainHandler.removeCallbacks(bikePttCap)
-        com.tvsdash.intercom.IntercomRemote.setPushToTalk(false)
-        AppLogger.log("Intercom", "Push-to-talk OFF ($reason)")
-    }
-
-    private fun noIntercomCall(button: String) {
-        AppLogger.log("Intercom", "$button pressed in Intercom mode but no call is running")
-        sendNotification("No intercom call", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
-    }
-
-    private fun adjustMusicVolume(raise: Boolean) {
-        val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-        val dir = if (raise) android.media.AudioManager.ADJUST_RAISE else android.media.AudioManager.ADJUST_LOWER
-        am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, dir, android.media.AudioManager.FLAG_SHOW_UI)
-        AppLogger.log("Music", "volume ${if (raise) "up" else "down"}")
-    }
-
-    private fun openGoogleMaps() {
-        val i = packageManager.getLaunchIntentForPackage("com.google.android.apps.maps")
-            ?: Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:0,0")).setPackage("com.google.android.apps.maps")
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { startActivity(i) }.onFailure { AppLogger.log("RCM", "!! open Maps failed: $it") }
-    }
-
-    /**
-     * Shut down if the dash never turns up. The clock runs whenever we are not
-     * authenticated and resets the moment we are, so a normal ride (or a mid-ride
-     * dropout that reconnects) is never affected - only a session that spends a
-     * full [NO_VEHICLE_TIMEOUT_MS] with no bike at all.
-     *
-     * Checked on a coarse tick rather than a single delay so that a reconnect
-     * genuinely resets it, and skipped entirely while a ride is recording: a
-     * recording ride means the bike was there, and killing it mid-ride would
-     * truncate the GPX.
-     */
     private fun startNoVehicleWatchdog() {
         lifecycleScope.launch {
             var unconnectedSinceMs = android.os.SystemClock.elapsedRealtime()
@@ -2152,7 +1543,7 @@ class BccuConnectionService : LifecycleService() {
                 // The rider asked for a persistent session: never time out, no
                 // matter how long the bike stays off. Their explicit choice
                 // outranks the battery heuristic, and Stop still works.
-                if (AppSettings(this@BccuConnectionService).keepSessionAlive) {
+                if (AppSettings(this@DashBleService).keepSessionAlive) {
                     unconnectedSinceMs = android.os.SystemClock.elapsedRealtime()
                     setSearchHint("Keeping the session alive. Tap Stop to quit.")
                     continue
@@ -2210,215 +1601,15 @@ class BccuConnectionService : LifecycleService() {
         }
     }
 
-    private fun showModeOverlay() {
-        mainHandler.post {
-            if (modeOverlay == null) modeOverlay = com.tvsdash.app.controller.RemoteModeOverlay(this) { mode ->
-                applyRemoteMode(mode)
-            }
-            val ov = modeOverlay ?: return@post
-            if (!ov.canShow()) {
-                AppLogger.log("RCM", "Mode overlay: no draw-over-apps permission - opening settings")
-                runCatching {
-                    startActivity(
-                        Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            android.net.Uri.parse("package:$packageName"))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                }
-                return@post
-            }
-            AppLogger.log("RCM", "Opening handlebar mode overlay")
-            ov.show(AppSettings(this).remoteMode)
-        }
-    }
-
-    private fun applyRemoteMode(mode: String) {
-        val s = AppSettings(this)
-        s.remoteMode = mode
-        AppLogger.log("RCM", "Remote mode set to $mode")
-        // No accessibility gamepad in the TVS build: controller mode has nothing to drive.
-        s.gamepadEnabled = false
-    }
-
-    private fun replyControl(command: Int) {
-        val iv = tempIv ?: return
-        val secret = tempSecret ?: return
-        val msg = BccuCrypto.buildControlMessage(command)
-        val encrypted = BccuCrypto.encryptControl(msg, secret, iv)
-        writeCharacteristic(BccuProtocol.AUTH_REPLY, encrypted)
-    }
-
-    // ---------------------------------------------------------------------
-    // The dash's own navigation menu
-    // ---------------------------------------------------------------------
-
-    /** One entry in the cluster's Favourites list. */
-    private data class DashFavorite(val title: String, val label: String, val target: String)
-
-    /**
-     * Home and Work, in that order, skipping either one the rider hasn't set.
-     * A favourite's position in this list IS the `itemId` the dash sends back
-     * in START_NAVIGATION, so the order has to stay stable between the list we
-     * publish and the request we get back.
-     */
-    private fun dashFavorites(): List<DashFavorite> {
-        val s = AppSettings(this)
-        return buildList {
-            s.homeDestination?.let { add(DashFavorite("Home", s.homeAddress ?: it, it)) }
-            s.workDestination?.let { add(DashFavorite("Work", s.workAddress ?: it, it)) }
-        }
-    }
-
-    /**
-     * How 070b frames are wrapped is the one thing the decompiled source does
-     * not settle: the ETBT data plane is framed+encrypted (TURN_*), while RCM
-     * on the same link is raw AES with no frame. So try the data-plane
-     * transform, then the control-plane one, then the bytes as they arrived,
-     * and accept the first that yields a request byte we recognise. Which one
-     * won is logged once, so the first ride with a real dash settles it.
-     */
     @Volatile private var navFrameCodec: String? = null
 
-    private fun decodeNavRequestFrame(value: ByteArray): ByteArray? {
-        val key = activeSessionKey
-        val iv = tempIv
-        val candidates = buildList<Pair<String, () -> ByteArray>> {
-            if (key != null && iv != null) {
-                add("data" to { BccuCrypto.decryptData(value, key, iv) })
-                add("control" to { BccuCrypto.decryptControl(value, key, iv) })
-            }
-            add("raw" to { value })
-        }
-        for ((name, decode) in candidates) {
-            val decoded = runCatching { decode() }.getOrNull() ?: continue
-            if (BccuProtocol.parseNavRequest(decoded) != null) {
-                if (navFrameCodec != name) {
-                    navFrameCodec = name
-                    AppLogger.log("Nav", "070b frames decode as '$name'")
-                }
-                return decoded
-            }
-        }
-        AppLogger.log("Nav", "!! Unrecognised 070b frame: ${BccuCrypto.hex(value)}")
-        return null
-    }
-
-    /**
-     * A request from the dash's navigation menu (070b, notify-only - the dash
-     * drives, we answer). Until this existed the cluster's Favourites screen
-     * came up empty: we subscribed to the characteristic and then dropped
-     * every request on the floor.
-     */
-    private fun handleNavRequest(value: ByteArray) {
-        val decoded = decodeNavRequestFrame(value) ?: return
-        val request = BccuProtocol.parseNavRequest(decoded) ?: return
-        AppLogger.log("Nav", "Dash request: ${request.type.name}" +
-            (request.argument?.let { " arg=$it" } ?: ""))
-        when (request.type) {
-            BccuProtocol.NavRequestType.GET_FAVORITES -> sendFavorites()
-            BccuProtocol.NavRequestType.START_NAVIGATION -> startDashNavigation(request.argument ?: 0)
-            // Answer rather than ignore: the official app always replies, and a
-            // dash waiting on a list it never gets sits on a spinner.
-            BccuProtocol.NavRequestType.GET_LAST_DESTINATIONS ->
-                sendEmptyNavList(BccuProtocol.LAST_DESTINATION, "No destinations")
-            BccuProtocol.NavRequestType.GET_ACTIVE_WAYPOINT ->
-                sendEmptyNavList(BccuProtocol.ACTIVE_WAYPOINT, "No route")
-            else -> AppLogger.log("Nav", "No handler for ${request.type.name} yet - ignored")
-        }
-    }
-
-    /** Publish the Favourites list on 070e, one write per entry. */
-    private fun sendFavorites() {
-        val key = activeSessionKey ?: return
-        val iv = tempIv ?: return
-        val favorites = dashFavorites()
-        if (favorites.isEmpty()) {
-            AppLogger.log("Nav", "Dash asked for favourites - none set yet")
-            sendEmptyNavList(BccuProtocol.FAVORITE, "Set Home in app")
-            return
-        }
-        favorites.forEachIndexed { index, favorite ->
-            AppLogger.log("Nav", "Favourite $index = \"${favorite.title}\" (${favorite.label})")
-            val payload = BccuProtocol.buildWaypointItemPayload(
-                responseCode = BccuProtocol.NavResponseCode.OK,
-                responsePhrase = "OK",
-                nrListItems = favorites.size,
-                itemId = index,
-                title = favorite.title,
-                description = favorite.label,
-            )
-            // NOT coalesced: every entry goes to the same characteristic, and
-            // coalescing would drop all but the last one.
-            writeCharacteristic(BccuProtocol.FAVORITE, BccuCrypto.encryptData(payload, key, iv))
-        }
-    }
-
-    private fun sendEmptyNavList(uuid: java.util.UUID, phrase: String) {
-        val key = activeSessionKey ?: return
-        val iv = tempIv ?: return
-        val payload = BccuProtocol.buildEmptyListPayload(phrase = phrase)
-        writeCharacteristic(uuid, BccuCrypto.encryptData(payload, key, iv))
-    }
-
-    /**
-     * The rider picked an entry on the cluster and pressed SET. We have no
-     * router of our own - Google Maps is the router, and its guidance comes
-     * back to the dash through the notification listener that already drives
-     * every other route. So "start navigation" means: launch Maps at this
-     * destination in two-wheeler mode.
-     *
-     * Starting an activity from a background service needs SYSTEM_ALERT_WINDOW
-     * (declared in the manifest, and already required by the gamepad overlay).
-     * Without that grant Android silently drops the launch, so the failure is
-     * reported on the dash banner rather than vanishing.
-     */
-    private fun startDashNavigation(waypointId: Int) {
-        val favorites = dashFavorites()
-        val favorite = favorites.getOrNull(waypointId)
-        if (favorite == null) {
-            AppLogger.log("Nav", "!! Dash asked for waypoint $waypointId, only ${favorites.size} exist")
-            sendNotification("No such place", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
-            return
-        }
-        AppLogger.log("Nav", "Dash started navigation to \"${favorite.title}\" (${favorite.target})")
-        sendNotification("Routing ${favorite.title}", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
-        // mode=l is Maps' two-wheeler routing - same as the Waypoint "GO" button.
-        val uri = android.net.Uri.parse("google.navigation:q=${android.net.Uri.encode(favorite.target)}&mode=l")
-        val maps = Intent(Intent.ACTION_VIEW, uri)
-            .setPackage("com.google.android.apps.maps")
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val launched = runCatching { startActivity(maps); true }.getOrElse {
-            runCatching {
-                startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                true
-            }.getOrDefault(false)
-        }
-        if (!launched) {
-            AppLogger.log("Nav", "!! Could not launch navigation - no maps app, or background start blocked")
-            sendNotification("Open app first", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
-        }
-    }
-
-    fun sendTurnIcon(icon: BccuProtocol.TurnIcon, visibility: BccuProtocol.Visibility = BccuProtocol.Visibility.FULL) {
-        if (tvsReady) {
-            if (visibility == BccuProtocol.Visibility.OFF) return
-            val p = TvsProtocol.pictoFor(icon) ?: return
-            if (p != navPicto) AppLogger.log("Dash", "TVS picto ${icon.name} -> $p")
-            navPicto = p
-            lastIconMs = System.currentTimeMillis()
-            touchNav()
-            announceArrival(icon, visibility)
-            return
-        }
-        val key = activeSessionKey
-        val iv = tempIv
-        if (key == null || iv == null) {
-            AppLogger.log("Dash", "!! Cannot send TURN_ICON - not authenticated yet")
-            return
-        }
-        AppLogger.log("Dash", "Sending TURN_ICON = ${icon.name}")
-        val payload = BccuProtocol.buildTurnIconPayload(icon, visibility)
-        writeCharacteristic(BccuProtocol.TURN_ICON, BccuCrypto.encryptData(payload, key, iv), coalesce = true)
+    fun sendTurnIcon(icon: DashProtocol.TurnIcon, visibility: DashProtocol.Visibility = DashProtocol.Visibility.FULL) {
+        if (!tvsReady || visibility == DashProtocol.Visibility.OFF) return
+        val p = TvsProtocol.pictoFor(icon) ?: return
+        if (p != navPicto) AppLogger.log("Dash", "TVS picto ${icon.name} -> $p")
+        navPicto = p
+        lastIconMs = System.currentTimeMillis()
+        touchNav()
         announceArrival(icon, visibility)
     }
 
@@ -2432,61 +1623,21 @@ class BccuConnectionService : LifecycleService() {
      * resets on any other maneuver and in [clearGuidance], so the next route
      * announces again.
      */
-    private fun announceArrival(icon: BccuProtocol.TurnIcon, visibility: BccuProtocol.Visibility) {
-        if (icon != BccuProtocol.TurnIcon.END || visibility == BccuProtocol.Visibility.OFF) {
-            arrivalAnnounced = false
-            return
-        }
-        if (arrivalAnnounced) return
-        arrivalAnnounced = true
-        if (tvsReady) { markArrivalApproach(); return }
-        AppLogger.log("Dash", "Destination reached - announcing on the banner")
-        sendNotification("Location reached", BccuProtocol.NotificationIcon.TARGET_REACHED)
-    }
-
-    /**
-     * Send a notification to the dash's bottom banner.
-     *
-     * - Short text (fits the 16-char banner): sent once, then auto-cleared
-     *   after [NOTIFICATION_CLEAR_DELAY_MS], matching BikeConnect's timed clear.
-     * - Long text, with marquee enabled: scrolled one character at a time
-     *   right-to-left across the 16-char window so the whole message can be
-     *   read, then cleared. See [runMarquee].
-     */
-    fun sendNotification(rawText: String, icon: BccuProtocol.NotificationIcon) {
-        if (tvsReady && icon == BccuProtocol.NotificationIcon.NOTIFICATION_REROUTING) {
-            navPicto = TvsProtocol.P_REROUTE; touchNav()
-        }
-        if (tvsReady) {
-            if (icon == BccuProtocol.NotificationIcon.NOTIFICATION_REROUTING) return
-            tvsMessage(rawText, if (icon == BccuProtocol.NotificationIcon.INFORMATION || icon == BccuProtocol.NotificationIcon.TARGET_REACHED) MSG_STATUS else MSG_MESSAGE)
-            return
-        }
-        if (activeSessionKey == null || tempIv == null) {
-            AppLogger.log("Dash", "!! Cannot send NOTIFICATION \"$rawText\" - not authenticated yet (state=${_connectionState.value})")
-            return
-        }
-        // The dash renders a plain ASCII font: strip emoji and any non-ASCII
-        // symbols so messages read cleanly instead of showing boxes/garbage.
-        val text = asciiClean(rawText)
-        if (text.isBlank()) return
-        clearJob?.cancel()
-        marqueeJob?.cancel()
-        lastNotificationIcon = icon
-        bannerOwnedByMessage = true
-
-        val marquee = AppSettings(this).marqueeEnabled && text.length > bannerChars()
-        if (marquee) {
-            AppLogger.log("Dash", "Sending NOTIFICATION (marquee) icon=${icon.name} text=\"$text\"")
-            marqueeJob = lifecycleScope.launch { runMarquee(text, icon) }
-        } else {
-            AppLogger.log("Dash", "Sending NOTIFICATION icon=${icon.name} text=\"$text\"")
-            writeNotificationFrame(text, icon, BccuProtocol.Visibility.FULL)
-            clearJob = lifecycleScope.launch {
-                delay(NOTIFICATION_CLEAR_DELAY_MS)
-                clearNotificationDisplay()
+    private fun announceArrival(icon: DashProtocol.TurnIcon, visibility: DashProtocol.Visibility) {
+        // On connect, nudge the currently-playing track onto the dash (no greeting text).
+        if (com.tvsdash.app.audio.NowPlayingRepository.state.value?.isPlaying == true) {
+            com.tvsdash.app.notifications.NotificationRepository.currentTrack.value?.let { track ->
+                lifecycleScope.launch { delay(1_500); tvsMessage(track, MSG_MUSIC) }
             }
         }
+    }
+
+    fun sendNotification(rawText: String, icon: DashProtocol.NotificationIcon) {
+        if (!tvsReady) return
+        if (icon == DashProtocol.NotificationIcon.NOTIFICATION_REROUTING) {
+            navPicto = TvsProtocol.P_REROUTE; touchNav(); return
+        }
+        tvsMessage(rawText, if (icon == DashProtocol.NotificationIcon.INFORMATION || icon == DashProtocol.NotificationIcon.TARGET_REACHED) MSG_STATUS else MSG_MESSAGE)
     }
 
     /**
@@ -2495,26 +1646,6 @@ class BccuConnectionService : LifecycleService() {
      * appears to scroll leftwards - the effect the user asked for. A gap of a
      * few spaces separates the end of one pass from the start of the next; the
      * whole message is scrolled [MARQUEE_CYCLES] times, then the banner clears.
-     */
-    private suspend fun runMarquee(text: String, icon: BccuProtocol.NotificationIcon, cycles: Int = MARQUEE_CYCLES) {
-        val gap = MARQUEE_GAP
-        val loop = text + gap
-        // Doubling lets a fixed-width window wrap past the end without special-casing.
-        val doubled = loop + loop
-        repeat(cycles) {
-            for (start in loop.indices) {
-                val window = doubled.substring(start, start + bannerChars())
-                writeNotificationFrame(window, icon, BccuProtocol.Visibility.FULL)
-                delay(MARQUEE_STEP_MS)
-            }
-        }
-        clearNotificationDisplay()
-    }
-
-    /**
-     * Strip everything the dash's ASCII font can't render (emoji, accented
-     * letters, symbols) so mirrored text reads cleanly. Non-ASCII becomes a
-     * space; runs of whitespace collapse; result is trimmed.
      */
     private fun asciiClean(s: String): String =
         buildString(s.length) { for (c in s) append(if (c.code in 32..126) c else ' ') }
@@ -2527,31 +1658,10 @@ class BccuConnectionService : LifecycleService() {
      * Called on track change by [MediaTrackMonitor]; text is already ASCII-cleaned.
      */
     fun sendTrackBanner(rawText: String) {
-        if (tvsReady) {
-            lastTrackText = rawText
-            if (com.tvsdash.app.audio.NowPlayingRepository.state.value?.isPlaying != false) tvsMessage(rawText, MSG_MUSIC)
-            else AppLogger.log("Dash", "TVS: track change while paused - not shown")
-            return
-        }
-        if (activeSessionKey == null || tempIv == null) return
-        val text = asciiClean(rawText)
-        if (text.isBlank()) return
-        clearJob?.cancel()
-        marqueeJob?.cancel()
-        lastNotificationIcon = BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT
-        bannerOwnedByMessage = true
-        AppLogger.log("Dash", "Sending TRACK banner (scroll once): \"$text\"")
-        if (text.length > bannerChars()) {
-            marqueeJob = lifecycleScope.launch {
-                runMarquee(text, BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT, cycles = 1)
-            }
-        } else {
-            writeNotificationFrame(text, BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT, BccuProtocol.Visibility.FULL)
-            clearJob = lifecycleScope.launch {
-                delay(NOTIFICATION_CLEAR_DELAY_MS)
-                clearNotificationDisplay()
-            }
-        }
+        if (!tvsReady) return
+        lastTrackText = rawText
+        if (com.tvsdash.app.audio.NowPlayingRepository.state.value?.isPlaying != false) tvsMessage(rawText, MSG_MUSIC)
+        else AppLogger.log("Dash", "TVS: track change while paused - not shown")
     }
 
     // True while a mirrored message (not a status readout) is on the banner.
@@ -2566,38 +1676,14 @@ class BccuConnectionService : LifecycleService() {
      * seconds after the last update (i.e. once the rider slows back down).
      */
     fun sendSpeedBanner(text: String) {
-        if (tvsReady) return // TVS: dash shows only navigation, calls, WhatsApp and music
-        if (activeSessionKey == null || tempIv == null) return
-        if (bannerOwnedByMessage && (marqueeJob?.isActive == true || clearJob?.isActive == true)) {
-            return // a message is on the banner - let it finish its scroll/clear
-        }
-        bannerOwnedByMessage = false
-        marqueeJob?.cancel()
-        clearJob?.cancel()
-        lastNotificationIcon = BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT
-        writeNotificationFrame(text, BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT, BccuProtocol.Visibility.FULL)
-        clearJob = lifecycleScope.launch {
-            delay(NOTIFICATION_CLEAR_DELAY_MS)
-            clearNotificationDisplay()
-        }
+        // TVS: the dash shows only navigation, calls, WhatsApp and music.
     }
 
     /** Visible width of the bottom banner: TVS text line vs KTM's 13. */
-    private fun bannerChars(): Int = if (tvsReady) TVS_BANNER_CHARS else NOTIFICATION_BANNER_CHARS
+    private fun bannerChars(): Int = TVS_BANNER_CHARS
 
-    private fun writeNotificationFrame(text: String, icon: BccuProtocol.NotificationIcon, visibility: BccuProtocol.Visibility) {
-        if (tvsReady) {
-            tvsWrite(TvsProtocol.textFrame(text.ifEmpty { " " }), coalesceKey = tvsTextKey)
-            return
-        }
-        val key = activeSessionKey ?: return
-        val iv = tempIv ?: return
-        // Final safety net: map any stray non-ASCII glyph to a space (no trim/
-        // collapse here - callers already cleaned; trimming would misalign the
-        // marquee window's intentional leading spaces).
-        val safe = buildString(text.length) { for (c in text) append(if (c.code in 32..126) c else ' ') }
-        val payload = BccuProtocol.buildNotificationPayload(icon, safe, visibility)
-        writeCharacteristic(BccuProtocol.NOTIFICATION, BccuCrypto.encryptData(payload, key, iv), coalesce = true)
+    private fun writeNotificationFrame(text: String, icon: DashProtocol.NotificationIcon, visibility: DashProtocol.Visibility) {
+        tvsWrite(TvsProtocol.textFrame(text.ifEmpty { " " }), coalesceKey = tvsTextKey)
     }
 
     /**
@@ -2610,17 +1696,9 @@ class BccuConnectionService : LifecycleService() {
      */
     private fun clearNotificationDisplay() {
         bannerOwnedByMessage = false
-        if (tvsReady) {
-            // Never write a blank text frame: on this cluster it blanks the
-            // whole info area. Releasing the dash lets the nav latch resume.
-            bannerUntilMs = 0L
-            return
-        }
-        val key = activeSessionKey ?: return
-        val iv = tempIv ?: return
-        AppLogger.log("Dash", "Clearing NOTIFICATION display (visibility OFF, icon=${lastNotificationIcon.name})")
-        val payload = BccuProtocol.buildNotificationPayload(lastNotificationIcon, "", BccuProtocol.Visibility.OFF)
-        writeCharacteristic(BccuProtocol.NOTIFICATION, BccuCrypto.encryptData(payload, key, iv), coalesce = true)
+        // Never write a blank text frame: on this cluster it blanks the whole
+        // info area. Releasing the dash lets the nav latch resume.
+        bannerUntilMs = 0L
     }
 
     /**
@@ -2632,52 +1710,19 @@ class BccuConnectionService : LifecycleService() {
      * (the app's own connect banner shows the walking-person icon).
      */
     private fun sendGreeting() {
-        if (tvsReady) {
-            val name = AppSettings(this).userName?.trim()
-            // No "Hi <name>" on the dash - it read like a message popping up on
-            // every reconnect. Only the current song, and only if it's playing.
-            if (com.tvsdash.app.audio.NowPlayingRepository.state.value?.isPlaying == true) {
-                com.tvsdash.app.notifications.NotificationRepository.currentTrack.value?.let { track ->
-                    lifecycleScope.launch { delay(1_500); tvsMessage(track, MSG_MUSIC) }
-                }
+        if (!tvsReady) return
+        // No "Hi <name>" on the dash. Only the current song, and only if playing.
+        if (com.tvsdash.app.audio.NowPlayingRepository.state.value?.isPlaying == true) {
+            com.tvsdash.app.notifications.NotificationRepository.currentTrack.value?.let { track ->
+                lifecycleScope.launch { delay(1_500); tvsMessage(track, MSG_MUSIC) }
             }
-            return
-        }
-        val key = activeSessionKey ?: return
-        val iv = tempIv ?: return
-        val name = AppSettings(this).userName?.trim()
-        val text = if (!name.isNullOrBlank()) "Hi $name!" else "Welcome!"
-        AppLogger.log("Dash", "Sending connect greeting: \"$text\"")
-        val full = BccuProtocol.Visibility.FULL
-        writeCharacteristic(BccuProtocol.TURN_ICON,
-            BccuCrypto.encryptData(BccuProtocol.buildTurnIconPayload(BccuProtocol.TurnIcon.START, full), key, iv), coalesce = true)
-        writeCharacteristic(BccuProtocol.TURN_ROAD,
-            BccuCrypto.encryptData(BccuProtocol.buildTurnRoadPayload(text, full), key, iv), coalesce = true)
-        writeCharacteristic(BccuProtocol.TURN_DISTANCE,
-            BccuCrypto.encryptData(BccuProtocol.buildTurnDistancePayload("", BccuProtocol.Visibility.OFF), key, iv), coalesce = true)
-        // Reuse the guidance-clear job: a real guidance update cancels it, so the
-        // greeting is replaced seamlessly the moment navigation starts.
-        guidanceClearJob?.cancel()
-        guidanceClearJob = lifecycleScope.launch {
-            delay(GREETING_MS)
-            clearGuidance()
         }
     }
 
     fun sendNavigationState(guidanceOn: Boolean, gpsIconOn: Boolean, volume: Int = 255) {
-        if (tvsReady) return
-        val key = activeSessionKey
-        val iv = tempIv
-        if (key == null || iv == null) {
-            AppLogger.log("Dash", "!! Cannot send NAVIGATION_STATE - not authenticated yet")
-            return
-        }
-        AppLogger.log("Dash", "Sending NAVIGATION_STATE guidanceOn=$guidanceOn gpsIconOn=$gpsIconOn volume=$volume")
-        val payload = BccuProtocol.buildNavigationStatePayload(guidanceOn, gpsIconOn, volume)
-        writeCharacteristic(BccuProtocol.NAVIGATION_STATE, BccuCrypto.encryptData(payload, key, iv))
+        // TVS: no separate navigation-state characteristic.
     }
 
-    /** Stop scrolling one center slot (it fits again, or the slot is being blanked). */
     private fun stopSlotScroll(uuid: java.util.UUID) {
         slotScrolls.remove(uuid)?.second?.cancel()
     }
@@ -2687,64 +1732,8 @@ class BccuConnectionService : LifecycleService() {
         slotScrolls.keys.toList().forEach { stopSlotScroll(it) }
     }
 
-    /** One write of a center text slot, at the current session key. */
-    private fun writeLabel(
-        uuid: java.util.UUID,
-        text: String,
-        build: (String, BccuProtocol.Visibility) -> ByteArray,
-    ) {
-        val key = activeSessionKey ?: return
-        val iv = tempIv ?: return
-        writeCharacteristic(uuid, BccuCrypto.encryptData(build(text, BccuProtocol.Visibility.FULL), key, iv), coalesce = true)
-    }
-
-    /**
-     * Write a center text slot, scrolling it when it doesn't fit.
-     *
-     * The slots are small - 8 characters for TURN_DISTANCE, 16 for TURN_INFO,
-     * 32 for TURN_ROAD - and the protocol's own truncation turns anything
-     * longer into "Head tow...". A real Maps instruction ("Head toward 6th A
-     * Cross Rd") is three times the distance slot, so the rider saw a stub.
-     * Now anything over a slot's width slides through a window exactly that
-     * wide, the same way the bottom banner already did, and the whole label is
-     * readable. Short text is still written once and left alone.
-     *
-     * Honours the rider's "Marquee scroll" setting: off = the old truncation.
-     */
-    private fun writeLabelSlot(
-        uuid: java.util.UUID,
-        raw: String,
-        maxLen: Int,
-        build: (String, BccuProtocol.Visibility) -> ByteArray,
-    ) {
-        if (tvsReady) { tvsSetSlot(uuid, raw); return }
-        // R37 field finding (see sendDashText): a genuinely empty string does
-        // not blank a slot - a single space does.
-        val text = asciiClean(raw).ifEmpty { " " }
-        if (!AppSettings(this).marqueeEnabled || text.length <= maxLen) {
-            stopSlotScroll(uuid)
-            writeLabel(uuid, text, build)
-            return
-        }
-        synchronized(slotScrolls) {
-            val running = slotScrolls[uuid]
-            if (running != null && running.first == text && running.second.isActive) return
-            running?.second?.cancel()
-            AppLogger.log("Dash", "Slot marquee (${maxLen}ch): \"$text\"")
-            val job = lifecycleScope.launch {
-                val loop = text + MARQUEE_GAP
-                // Doubling lets the fixed-width window wrap past the end with
-                // no special case at the seam.
-                val doubled = loop + loop
-                var start = 0
-                while (isActive) {
-                    writeLabel(uuid, doubled.substring(start, start + maxLen), build)
-                    delay(MARQUEE_STEP_MS)
-                    start = (start + 1) % loop.length
-                }
-            }
-            slotScrolls[uuid] = text to job
-        }
+    private fun writeLabelSlot(uuid: java.util.UUID, raw: String, maxLen: Int) {
+        tvsSetSlot(uuid, raw)
     }
 
     /**
@@ -2755,29 +1744,12 @@ class BccuConnectionService : LifecycleService() {
      * characteristic unchanged.
      */
     fun sendGuidance(distanceText: String?, roadText: String?, etaText: String? = null, remainingDistanceText: String? = null) {
-        if (!tvsReady && (activeSessionKey == null || tempIv == null)) {
-            AppLogger.log("Dash", "!! Cannot send guidance update - not authenticated yet")
-            return
-        }
-        // A fresh guidance update means navigation is still active; cancel any
-        // pending "nav ended" clear that a transient notification-remove queued.
+        if (!tvsReady) return
         guidanceClearJob?.cancel()
-        if (distanceText != null) {
-            AppLogger.log("Dash", "Sending TURN_DISTANCE = \"$distanceText\"")
-            writeLabelSlot(BccuProtocol.TURN_DISTANCE, distanceText, BccuProtocol.TURN_DISTANCE_MAX, BccuProtocol::buildTurnDistancePayload)
-        }
-        if (roadText != null) {
-            AppLogger.log("Dash", "Sending TURN_ROAD = \"$roadText\"")
-            writeLabelSlot(BccuProtocol.TURN_ROAD, roadText, BccuProtocol.TURN_ROAD_MAX, BccuProtocol::buildTurnRoadPayload)
-        }
-        if (etaText != null) {
-            AppLogger.log("Dash", "Sending ETA = \"$etaText\"")
-            writeLabelSlot(BccuProtocol.ETA, etaText, BccuProtocol.ETA_MAX, BccuProtocol::buildEtaPayload)
-        }
-        if (remainingDistanceText != null) {
-            AppLogger.log("Dash", "Sending REMAINING_DISTANCE = \"$remainingDistanceText\"")
-            writeLabelSlot(BccuProtocol.REMAINING_DISTANCE, remainingDistanceText, BccuProtocol.REMAINING_DISTANCE_MAX, BccuProtocol::buildRemainingDistancePayload)
-        }
+        if (distanceText != null) writeLabelSlot(DashProtocol.TURN_DISTANCE, distanceText, DashProtocol.TURN_DISTANCE_MAX)
+        if (roadText != null) writeLabelSlot(DashProtocol.TURN_ROAD, roadText, DashProtocol.TURN_ROAD_MAX)
+        if (etaText != null) writeLabelSlot(DashProtocol.ETA, etaText, DashProtocol.ETA_MAX)
+        if (remainingDistanceText != null) writeLabelSlot(DashProtocol.REMAINING_DISTANCE, remainingDistanceText, DashProtocol.REMAINING_DISTANCE_MAX)
     }
 
     /**
@@ -2794,24 +1766,13 @@ class BccuConnectionService : LifecycleService() {
         eta: String? = null,
         remaining: String? = null,
     ) {
-        if (!tvsReady && (activeSessionKey == null || tempIv == null)) {
-            AppLogger.log("Dash", "!! Cannot send dash text - not authenticated yet")
-            return
-        }
+        if (!tvsReady) return
         guidanceClearJob?.cancel()
-        fun write(uuid: java.util.UUID, raw: String?, maxLen: Int, build: (String, BccuProtocol.Visibility) -> ByteArray) {
-            if (raw == null) return
-            // Blanking semantics and the scroll-when-too-long behaviour both
-            // live in writeLabelSlot now, so the idle cards and the Developer
-            // screen scroll their long text exactly like guidance does.
-            writeLabelSlot(uuid, raw, maxLen, build)
-        }
-        AppLogger.log("Dash", "Dash text: dist=$distance info=$info road=$road eta=$eta rem=$remaining")
-        write(BccuProtocol.TURN_DISTANCE, distance, BccuProtocol.TURN_DISTANCE_MAX, BccuProtocol::buildTurnDistancePayload)
-        write(BccuProtocol.TURN_INFO, info, BccuProtocol.TURN_INFO_MAX, BccuProtocol::buildTurnInfoPayload)
-        write(BccuProtocol.TURN_ROAD, road, BccuProtocol.TURN_ROAD_MAX, BccuProtocol::buildTurnRoadPayload)
-        write(BccuProtocol.ETA, eta, BccuProtocol.ETA_MAX, BccuProtocol::buildEtaPayload)
-        write(BccuProtocol.REMAINING_DISTANCE, remaining, BccuProtocol.REMAINING_DISTANCE_MAX, BccuProtocol::buildRemainingDistancePayload)
+        distance?.let { writeLabelSlot(DashProtocol.TURN_DISTANCE, it, DashProtocol.TURN_DISTANCE_MAX) }
+        info?.let { writeLabelSlot(DashProtocol.TURN_INFO, it, DashProtocol.TURN_INFO_MAX) }
+        road?.let { writeLabelSlot(DashProtocol.TURN_ROAD, it, DashProtocol.TURN_ROAD_MAX) }
+        eta?.let { writeLabelSlot(DashProtocol.ETA, it, DashProtocol.ETA_MAX) }
+        remaining?.let { writeLabelSlot(DashProtocol.REMAINING_DISTANCE, it, DashProtocol.REMAINING_DISTANCE_MAX) }
     }
 
     /** Seconds left in the currently-playing track, for the idle music card. */
@@ -2819,18 +1780,7 @@ class BccuConnectionService : LifecycleService() {
 
     /** One idle card = every center slot + the turn icon, so cards can't leave stale fields behind. */
     fun sendDashCard(card: com.tvsdash.app.dash.IdleDashboard.Card) {
-        if (tvsReady) {
-            // The TVS dash has no free-text center view: idle info goes to the
-            // text banner instead - weather every 20 min (music has its own
-            // track-change banner), never while guidance owns the dash.
-            return // TVS: no idle cards / weather on the dash (WhatsApp + music only)
-        }
-        if (!tvsReady && (activeSessionKey == null || tempIv == null)) return
-        AppLogger.log("Dash", "Idle card: ${card.label}")
-        val icon = card.icon
-        if (icon != null) sendTurnIcon(icon)
-        else sendTurnIcon(BccuProtocol.TurnIcon.UNDEFINED, BccuProtocol.Visibility.OFF)
-        sendDashText(card.distance, card.info, card.road, card.eta, card.remaining)
+        // TVS: no idle cards / weather on the dash (WhatsApp + music only).
     }
 
     /** Blank everything NOW (center slots + banner) - the Developer screen's "clear all". */
@@ -2865,148 +1815,16 @@ class BccuConnectionService : LifecycleService() {
      * forever after the rider exited Maps.
      */
     private fun clearGuidance() {
-        // Navigation genuinely ended (this call is debounced past Maps' routine
-        // remove+repost) - let the next route's first approach beep fire again.
         com.tvsdash.app.audio.TurnBeeper.reset()
-        // Nothing may keep writing the slots we are about to blank, and the
-        // next route gets its own arrival announcement.
         stopAllSlotScrolls()
         arrivalAnnounced = false
-        if (tvsReady) {
-            val arrived = navPicto == TvsProtocol.P_DESTINATION ||
-                System.currentTimeMillis() - arrivalSeenMs < 120_000 || navRemainingM < 300
-            AppLogger.log("Dash", "TVS: navigation ended (arrived=$arrived, remaining=${navRemainingM}m)")
-            if (arrived) showArrived() else stopNavLatch()
-            return
-        }
-        val key = activeSessionKey ?: return
-        val iv = tempIv ?: return
-        AppLogger.log("Dash", "Clearing center guidance (navigation ended)")
-        val off = BccuProtocol.Visibility.OFF
-        writeCharacteristic(BccuProtocol.TURN_ICON,
-            BccuCrypto.encryptData(BccuProtocol.buildTurnIconPayload(BccuProtocol.TurnIcon.UNDEFINED, off), key, iv), coalesce = true)
-        writeCharacteristic(BccuProtocol.TURN_DISTANCE,
-            BccuCrypto.encryptData(BccuProtocol.buildTurnDistancePayload("", off), key, iv), coalesce = true)
-        writeCharacteristic(BccuProtocol.TURN_INFO,
-            BccuCrypto.encryptData(BccuProtocol.buildTurnInfoPayload("", off), key, iv), coalesce = true)
-        writeCharacteristic(BccuProtocol.TURN_ROAD,
-            BccuCrypto.encryptData(BccuProtocol.buildTurnRoadPayload("", off), key, iv), coalesce = true)
-        writeCharacteristic(BccuProtocol.ETA,
-            BccuCrypto.encryptData(BccuProtocol.buildEtaPayload("", off), key, iv), coalesce = true)
-        writeCharacteristic(BccuProtocol.REMAINING_DISTANCE,
-            BccuCrypto.encryptData(BccuProtocol.buildRemainingDistancePayload("", off), key, iv), coalesce = true)
+        val arrived = navPicto == TvsProtocol.P_DESTINATION ||
+            System.currentTimeMillis() - arrivalSeenMs < 120_000 || navRemainingM < 300
+        AppLogger.log("Dash", "TVS: navigation ended (arrived=$arrived, remaining=${navRemainingM}m)")
+        if (arrived) showArrived() else stopNavLatch()
     }
 
     // --- Telemetry (PRPC) ---
-
-    /** Log every discovered service + characteristic, so a real run reveals what this specific bike exposes (e.g. whether the PRPC telemetry service is present). */
-    private fun dumpGattTable(g: BluetoothGatt) {
-        AppLogger.log("GATT", "=== GATT table dump (${g.services.size} services) ===")
-        for (service in g.services) {
-            AppLogger.log("GATT", "Service ${service.uuid}")
-            for (c in service.characteristics) {
-                val props = c.properties
-                val flags = buildString {
-                    if (props and BluetoothGattCharacteristic.PROPERTY_READ != 0) append("R")
-                    if (props and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) append("W")
-                    if (props and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) append("w")
-                    if (props and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) append("N")
-                    if (props and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) append("I")
-                }
-                AppLogger.log("GATT", "  char ${c.uuid} [$flags]")
-            }
-        }
-        AppLogger.log("GATT", "=== end GATT dump ===")
-    }
-
-    /**
-     * Extra, easy-to-grep dump for a dash we can't drive (no 0700 ETBT). The
-     * standard [dumpGattTable] already ran; this re-emits the service UUIDs
-     * under an "UNSUPPORTED-DASH" tag with the detected capabilities so a rider
-     * on a 1290/890 (or any non-Gen-3 unit) can export one log and we can see
-     * exactly what their bike exposes - the missing input for backward-compat
-     * work (issue-tracker item #6).
-     */
-    private fun logUnsupportedGattDump(g: BluetoothGatt) {
-        AppLogger.log("UNSUPPORTED-DASH", "This dash exposes ${g.services.size} services but no 0700 ETBT nav service.")
-        AppLogger.log("UNSUPPORTED-DASH", "Detected: ${_vehicleProfile.value?.describe() ?: "?"}")
-        for (service in g.services) {
-            AppLogger.log("UNSUPPORTED-DASH", "  service ${service.uuid} (${service.characteristics.size} chars)")
-        }
-        AppLogger.log("UNSUPPORTED-DASH", "Please export this log so support can add your model.")
-    }
-
-    /**
-     * Exploratory: if the bike exposes the PRPC service, subscribe to telemetry
-     * notifications and ask it to stream a small set of core datapoints (engine
-     * RPM, wheel speed, gear, coolant temp, fuel). Values are logged and pushed
-     * to [telemetry]. Kept to a handful of datapoints so a bike that doesn't
-     * really implement this can't be flooded; expand once confirmed working.
-     */
-    private fun tryStartTelemetry() {
-        val key = activeSessionKey ?: return
-        val iv = tempIv ?: return
-        val schema = telemetrySchema ?: try {
-            TelemetrySchema.load(this).also { telemetrySchema = it }
-        } catch (e: Exception) {
-            AppLogger.log("Telemetry", "!! Failed to load telemetry schema: $e")
-            return
-        }
-        val wanted = listOf(
-            "ECU_Engine_Rpm", "ABS_Display_Front_Wheel_Speed", "ECU_Gear_Position",
-            "ECU_Water_Temperature", "DASH_Fuel_Level", "bCCU_Voltage",
-        )
-        val datapoints = schema.filter { it.telemetryable && it.name in wanted }
-        AppLogger.log("Telemetry", "PRPC present - trying telemetry for ${datapoints.size} core datapoints")
-        enableNotification(BccuProtocol.PRPC_NOTIFICATION)
-        enableNotification(BccuProtocol.PRPC_RESPONSE)
-        for (dp in datapoints) {
-            val request = BccuProtocol.buildTelemetryConfigureRequest(nextSid(), dp.id, dp.sampleRateDefaultMs.coerceAtLeast(1000))
-            AppLogger.log("Telemetry", "Configuring ${dp.name} (id=${dp.id}) @${dp.sampleRateDefaultMs}ms")
-            writeCharacteristic(BccuProtocol.PRPC_REQUEST, BccuCrypto.encryptData(request, key, iv))
-        }
-        val start = BccuProtocol.buildTelemetryControlRequest(nextSid(), BccuProtocol.TELEMETRY_CMD_START)
-        AppLogger.log("Telemetry", "Sending telemetryControl(START)")
-        writeCharacteristic(BccuProtocol.PRPC_REQUEST, BccuCrypto.encryptData(start, key, iv))
-    }
-
-    private fun handlePrpcResponse(value: ByteArray) {
-        val key = activeSessionKey ?: return
-        val iv = tempIv ?: return
-        val decoded = try { BccuCrypto.decryptData(value, key, iv) } catch (e: Exception) {
-            AppLogger.log("Telemetry", "!! Failed to decrypt PRPC_RESPONSE: ${e.message}"); return
-        }
-        AppLogger.log("Telemetry", "PRPC_RESPONSE: ${BccuCrypto.hex(decoded)}")
-    }
-
-    private fun handlePrpcNotification(value: ByteArray) {
-        val key = activeSessionKey ?: return
-        val iv = tempIv ?: return
-        val decoded = try { BccuCrypto.decryptData(value, key, iv) } catch (e: Exception) {
-            AppLogger.log("Telemetry", "!! Failed to decrypt PRPC_NOTIFICATION: ${e.message}"); return
-        }
-        val schema = telemetrySchema
-        val triples = BccuProtocol.parseTelemetryNotification(decoded) { id ->
-            schema?.firstOrNull { it.id == id }?.let { TelemetrySchema.typeLength(it.type) } ?: 0
-        }
-        if (triples.isEmpty()) {
-            AppLogger.log("Telemetry", "PRPC_NOTIFICATION (unparsed): ${BccuCrypto.hex(decoded)}")
-            return
-        }
-        val updated = _telemetry.value.toMutableMap()
-        for (t in triples) {
-            val dp = schema?.firstOrNull { it.id == t.datapointId }
-            if (dp == null) {
-                AppLogger.log("Telemetry", "datapoint ${t.datapointId} (unknown): ${BccuCrypto.hex(t.value)}")
-                continue
-            }
-            val v = TelemetrySchema.decodeValue(dp.type, t.value)
-            val unit = if (!dp.unit.isNullOrBlank()) " ${dp.unit}" else ""
-            AppLogger.log("Telemetry", "${dp.name} = $v$unit")
-            updated[dp.name] = "$v$unit"
-        }
-        _telemetry.value = updated
-    }
 
     private fun findCharacteristic(g: BluetoothGatt, uuid: java.util.UUID): BluetoothGattCharacteristic? {
         for (service in g.services) {
@@ -3029,7 +1847,7 @@ class BccuConnectionService : LifecycleService() {
                 return@enqueueGattOp
             }
             g.setCharacteristicNotification(characteristic, true)
-            val descriptor = characteristic.getDescriptor(BccuProtocol.CCCD)
+            val descriptor = characteristic.getDescriptor(DashProtocol.CCCD)
             if (descriptor == null) {
                 AppLogger.log("BLE", "!! Cannot enable ${if (indication) "indication" else "notification"} on $uuid - no CCCD descriptor")
                 gattOpFinished()
@@ -3075,55 +1893,6 @@ class BccuConnectionService : LifecycleService() {
      * (RPM/speed/gear/etc). All output lands under the [Probe] log tag. Safe to
      * call on any bike: missing services/characteristics are skipped with a log
      * line, never a crash.
-     */
-    private fun probeVehicleInfo() {
-        val g = gatt ?: return
-        AppLogger.log("Probe", "=== probeVehicleInfo: reading device info / VIN / mystery services ===")
-
-        // Standard Device Information service: model, serial, all revisions.
-        val deviceInfo = g.getService(BccuProtocol.DEVICE_INFO_SERVICE)
-        if (deviceInfo != null) {
-            for (c in deviceInfo.characteristics) readCharacteristic(c.uuid)
-        } else {
-            AppLogger.log("Probe", "Device Information service (180a) not present")
-        }
-
-        // VIN: reading 0002 cold returns all-zeros (confirmed in the field) - the
-        // official app first *requests* it by writing to GET_VIN_REQUEST (0001),
-        // then the value shows up on 0002 (readable + notify). Enable notify so we
-        // catch the async push, fire the request, then also read.
-        val key = activeSessionKey; val iv = tempIv
-        if (key != null && iv != null && g.getService(BccuProtocol.BASE_SERVICE) != null) {
-            enableNotification(BccuProtocol.BASE_VIN)
-            // A 1-byte request marker; encrypted on the data plane like every 000x write.
-            writeCharacteristic(BccuProtocol.BASE_GET_VIN_REQUEST, BccuCrypto.encryptData(byteArrayOf(0x01), key, iv))
-        }
-        readCharacteristic(BccuProtocol.BASE_VIN)
-
-        // Undocumented 0200/0300: subscribe to every notify/indicate char and
-        // read every readable one, so an engine-on capture reveals live data.
-        for (svcUuid in listOf(BccuProtocol.MYSTERY_SERVICE_0200, BccuProtocol.MYSTERY_SERVICE_0300)) {
-            val svc = g.getService(svcUuid)
-            if (svc == null) {
-                AppLogger.log("Probe", "Mystery service $svcUuid not present")
-                continue
-            }
-            for (c in svc.characteristics) {
-                val props = c.properties
-                if (props and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) enableNotification(c.uuid)
-                else if (props and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) enableIndication(c.uuid)
-                if (props and BluetoothGattCharacteristic.PROPERTY_READ != 0) readCharacteristic(c.uuid)
-            }
-        }
-        AppLogger.log("Probe", "=== probeVehicleInfo: requests queued ===")
-    }
-
-    /**
-     * @param coalesce true for "latest value wins" display writes (guidance
-     * labels, marquee frames, banner): a still-queued older write to the same
-     * characteristic is dropped, keeping the queue bounded and frames fresh on
-     * a slow link. Never set for control-plane writes (auth replies, PRPC
-     * requests) where every message matters.
      */
     @Suppress("DEPRECATION")
     private fun writeCharacteristic(

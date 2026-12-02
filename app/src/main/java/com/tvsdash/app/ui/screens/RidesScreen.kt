@@ -308,10 +308,10 @@ private fun RecordRideButton(onStopped: () -> Unit) {
     Row(
         modifier = Modifier.pressFeedback(pressedScale = 0.975f) {
                 if (rec != null) {
-                    com.tvsdash.app.ble.BccuConnectionService.stopRecordingIfRunning()
+                    com.tvsdash.app.ble.DashBleService.stopRecordingIfRunning()
                     onStopped()
                 } else {
-                    when (com.tvsdash.app.ble.BccuConnectionService.startManualRecordingIfRunning()) {
+                    when (com.tvsdash.app.ble.DashBleService.startManualRecordingIfRunning()) {
                         true -> onStopped() // refresh: the new track shows in the list
                         false -> android.widget.Toast.makeText(
                             context, "Allow location access to record rides", android.widget.Toast.LENGTH_LONG

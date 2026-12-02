@@ -1,7 +1,7 @@
 package com.tvsdash.app.ui.components
 
 import com.tvsdash.app.R
-import com.tvsdash.app.ble.BccuProtocol.TurnIcon
+import com.tvsdash.app.ble.DashProtocol.TurnIcon
 
 /**
  * Maps each dash [TurnIcon] to the **official KTM Gen-3 app's** own maneuver

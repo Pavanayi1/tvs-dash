@@ -3,7 +3,7 @@ package com.tvsdash.app.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import com.tvsdash.app.ble.BccuProtocol
+import com.tvsdash.app.ble.DashProtocol
 import com.tvsdash.app.logging.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -85,7 +85,7 @@ object TurnBeeper {
      * Updates the live distance the running metronome reads its gap from;
      * starts/stops/re-sides the metronome as the maneuver comes and goes.
      */
-    fun onGuidance(distanceText: String?, icon: BccuProtocol.TurnIcon?, roadText: String? = null) {
+    fun onGuidance(distanceText: String?, icon: DashProtocol.TurnIcon?, roadText: String? = null) {
         val side = sideOf(icon)
         val meters = parseMeters(distanceText)
         if (side == null || meters == null || meters > MAX_DISTANCE_M) {
@@ -152,7 +152,7 @@ object TurnBeeper {
         return MIN_GAP_MS + ((MAX_GAP_MS - MIN_GAP_MS) * m / MAX_DISTANCE_M)
     }
 
-    private fun sideOf(icon: BccuProtocol.TurnIcon?): Side? {
+    private fun sideOf(icon: DashProtocol.TurnIcon?): Side? {
         val name = icon?.name ?: return null
         return when {
             name.contains("LEFT") -> Side.LEFT

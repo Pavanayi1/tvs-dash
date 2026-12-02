@@ -56,7 +56,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.tvsdash.app.ble.BccuConnectionService
+import com.tvsdash.app.ble.DashBleService
 import com.tvsdash.app.ui.theme.Barlow
 import com.tvsdash.app.ui.theme.BarlowCondensed
 import com.tvsdash.app.ui.theme.JetBrainsMono
@@ -480,8 +480,8 @@ private fun QuickToggles() {
         }
         QuickChip("PWR SAVE", powerSave, Modifier.weight(1f)) {
             powerSave = !powerSave; settings.powerSaveEnabled = powerSave
-            BccuConnectionService.reevaluateRouteRecordingIfRunning()
-            BccuConnectionService.reevaluateEngineDetectIfRunning()
+            DashBleService.reevaluateRouteRecordingIfRunning()
+            DashBleService.reevaluateEngineDetectIfRunning()
         }
     }
 }
@@ -522,13 +522,12 @@ private fun QuickChip(label: String, on: Boolean, modifier: Modifier = Modifier,
 
 @Composable
 private fun ConnectionBanner() {
-    val state by BccuConnectionService.connectionState.collectAsState()
-    val deviceName by BccuConnectionService.deviceName.collectAsState()
-    val rssi by BccuConnectionService.signalRssi.collectAsState()
-    val profile by BccuConnectionService.vehicleProfile.collectAsState()
+    val state by DashBleService.connectionState.collectAsState()
+    val deviceName by DashBleService.deviceName.collectAsState()
+    val rssi by DashBleService.signalRssi.collectAsState()
 
-    val connected = state == BccuConnectionService.ConnectionState.AUTHENTICATED
-    val connecting = state == BccuConnectionService.ConnectionState.CONNECTING
+    val connected = state == DashBleService.ConnectionState.AUTHENTICATED
+    val connecting = state == DashBleService.ConnectionState.CONNECTING
     val dotColor = when {
         connected -> Ktm.Green
         connecting -> Ktm.Orange
@@ -540,7 +539,7 @@ private fun ConnectionBanner() {
         else -> "DISCONNECTED"
     }
     val sub = when {
-        connected -> "${deviceName ?: "bike"} · ${profile?.generationLabel ?: "session secure"}"
+        connected -> "${deviceName ?: "bike"} · connected"
         connecting -> "${deviceName ?: "bike"} · handshaking"
         else -> "Not linked to the dash"
     }
@@ -790,10 +789,10 @@ private fun WideTile(tile: Tile, focused: Boolean, onClick: () -> Unit) {
 /** Compact live bike readout on Home (speed / RPM / gear / traffic); tap for the full Live Dash. */
 @Composable
 private fun LiveTelemetryStrip(onOpen: () -> Unit) {
-    val t by BccuConnectionService.tvsTelemetry.collectAsState()
+    val t by DashBleService.tvsTelemetry.collectAsState()
     val stats by com.tvsdash.app.analytics.LiveRideStats.state.collectAsState()
-    val conn by BccuConnectionService.connectionState.collectAsState()
-    val live = conn == BccuConnectionService.ConnectionState.AUTHENTICATED && t.lastRxMs > 0
+    val conn by DashBleService.connectionState.collectAsState()
+    val live = conn == DashBleService.ConnectionState.AUTHENTICATED && t.lastRxMs > 0
     Row(
         modifier = Modifier
             .padding(top = 12.dp)

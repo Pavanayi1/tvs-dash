@@ -32,7 +32,7 @@ object NotificationRepository {
         val remaining: String?,
         val maneuver: String?,
         /** The classified maneuver icon (same one sent to the dash), for the in-app arrow. */
-        val turnIcon: com.tvsdash.app.ble.BccuProtocol.TurnIcon? = null,
+        val turnIcon: com.tvsdash.app.ble.DashProtocol.TurnIcon? = null,
     )
 
     private val _navGuidance = MutableStateFlow<NavGuidance?>(null)

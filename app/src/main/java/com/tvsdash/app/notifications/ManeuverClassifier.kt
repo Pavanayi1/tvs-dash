@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import com.tvsdash.app.R
-import com.tvsdash.app.ble.BccuProtocol
+import com.tvsdash.app.ble.DashProtocol
 import com.tvsdash.app.logging.AppLogger
 import org.tensorflow.lite.Interpreter
 import java.nio.ByteBuffer
@@ -24,7 +24,7 @@ import java.nio.ByteOrder
  * floats [0,1], run the model, take the arg-max class; accept it only if its
  * confidence is >= [CONFIDENCE]. The 34 output classes are the dash turn-icon
  * binary codes (plus three named fall-backs), so a numeric label maps straight
- * to [BccuProtocol.TurnIcon.fromBinary].
+ * to [DashProtocol.TurnIcon.fromBinary].
  */
 object ManeuverClassifier {
 
@@ -59,17 +59,17 @@ object ManeuverClassifier {
         return (loaded ?: FALLBACK_LABELS).also { labels = it }
     }
 
-    private val NAMED: Map<String, BccuProtocol.TurnIcon> = mapOf(
-        "big_trans_directions_roundabout" to BccuProtocol.TurnIcon.RAB_SECT_8_RH,
-        "big_trans_directions_roundabout_lhs" to BccuProtocol.TurnIcon.RAB_SECT_8_LH,
-        "merge" to BccuProtocol.TurnIcon.ENTER_HIGHWAY_LEFT_LANE,
+    private val NAMED: Map<String, DashProtocol.TurnIcon> = mapOf(
+        "big_trans_directions_roundabout" to DashProtocol.TurnIcon.RAB_SECT_8_RH,
+        "big_trans_directions_roundabout_lhs" to DashProtocol.TurnIcon.RAB_SECT_8_LH,
+        "merge" to DashProtocol.TurnIcon.ENTER_HIGHWAY_LEFT_LANE,
     )
 
     @Volatile private var interpreter: Interpreter? = null
     @Volatile private var unavailable = false
     // Cache by bitmap-pixel hash: the same maneuver bitmap recurs many times per
     // ride, so we only run the model once per distinct icon.
-    private val cache = java.util.concurrent.ConcurrentHashMap<Int, BccuProtocol.TurnIcon>()
+    private val cache = java.util.concurrent.ConcurrentHashMap<Int, DashProtocol.TurnIcon>()
 
     private fun ensureModel(context: Context): Interpreter? {
         interpreter?.let { return it }
@@ -90,7 +90,7 @@ object ManeuverClassifier {
     }
 
     /** Classify a nav maneuver bitmap into a dash TurnIcon, or null if the model isn't confident. */
-    fun classify(context: Context, bitmap: Bitmap): BccuProtocol.TurnIcon? {
+    fun classify(context: Context, bitmap: Bitmap): DashProtocol.TurnIcon? {
         val hash = hashOf(bitmap)
         cache[hash]?.let { return it }
         val model = ensureModel(context) ?: return null
@@ -118,9 +118,9 @@ object ManeuverClassifier {
         return result
     }
 
-    private fun labelToIcon(label: String): BccuProtocol.TurnIcon? {
+    private fun labelToIcon(label: String): DashProtocol.TurnIcon? {
         val n = label.toIntOrNull()
-        return if (n != null) BccuProtocol.TurnIcon.fromBinary(n) else NAMED[label]
+        return if (n != null) DashProtocol.TurnIcon.fromBinary(n) else NAMED[label]
     }
 
     /**

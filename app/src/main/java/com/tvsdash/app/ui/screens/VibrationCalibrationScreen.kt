@@ -115,7 +115,7 @@ fun VibrationCalibrationScreen(onBack: () -> Unit) {
                         settings.vibrationIdleRms = idleRms
                         settings.vibrationEngineRms = engineRms
                         settings.engineDetectEnabled = true
-                        com.tvsdash.app.ble.BccuConnectionService.reevaluateEngineDetectIfRunning()
+                        com.tvsdash.app.ble.DashBleService.reevaluateEngineDetectIfRunning()
                     } else {
                         failed = "The engine vibration wasn't clearly above the noise floor. " +
                             "Try again with the phone firmly in its usual spot (a solid mount works best)."

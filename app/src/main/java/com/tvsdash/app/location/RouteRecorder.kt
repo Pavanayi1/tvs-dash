@@ -203,8 +203,8 @@ class RouteRecorder(private val context: Context) : LocationListener {
     private fun wantFast(): Boolean = isCharging() || isBikeConnected()
 
     private fun isBikeConnected(): Boolean =
-        com.tvsdash.app.ble.BccuConnectionService.connectionState.value ==
-            com.tvsdash.app.ble.BccuConnectionService.ConnectionState.AUTHENTICATED
+        com.tvsdash.app.ble.DashBleService.connectionState.value ==
+            com.tvsdash.app.ble.DashBleService.ConnectionState.AUTHENTICATED
 
     private fun isCharging(): Boolean {
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager

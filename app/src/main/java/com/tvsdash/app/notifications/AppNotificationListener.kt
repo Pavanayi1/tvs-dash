@@ -3,8 +3,8 @@ package com.tvsdash.app.notifications
 import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import com.tvsdash.app.ble.BccuConnectionService
-import com.tvsdash.app.ble.BccuProtocol
+import com.tvsdash.app.ble.DashBleService
+import com.tvsdash.app.ble.DashProtocol
 import com.tvsdash.app.logging.AppLogger
 import com.tvsdash.app.settings.AppSettings
 
@@ -40,7 +40,7 @@ class AppNotificationListener : NotificationListenerService() {
      * banner. Using WAYPOINT as the settled default for all app-generated
      * notifications.
      */
-    private val dashIcon = BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT
+    private val dashIcon = DashProtocol.NotificationIcon.NOTIFICATION_WAYPOINT
 
     /**
      * ONE settings instance for the life of the listener. Constructing
@@ -63,7 +63,7 @@ class AppNotificationListener : NotificationListenerService() {
         super.onListenerConnected()
         AppLogger.init(this)
         AppLogger.log("Notif", "Listener connected - making sure the bike service is up")
-        BccuConnectionService.ensureRunning(this)
+        DashBleService.ensureRunning(this)
         com.tvsdash.app.connect.BikePresence.maybeEnsure(this, "listener connected")
     }
 
@@ -89,7 +89,7 @@ class AppNotificationListener : NotificationListenerService() {
         // The ongoing-call notification re-shows it too, which keeps the smart
         // button live for a long-press hang-up mid-call.
         if (sbn.notification.category == Notification.CATEGORY_CALL && title.isNotBlank()) {
-            BccuConnectionService.sendCallerIfRunning(title)
+            DashBleService.sendCallerIfRunning(title)
         }
 
         // Dev-mode audit: record what was decided about every notification, so
@@ -124,7 +124,7 @@ class AppNotificationListener : NotificationListenerService() {
             // service isn't up (idle shutdown, or the app was never opened this
             // boot) this is what brings it back, so the bike gets the same
             // directions in the background that it gets with the app open.
-            BccuConnectionService.ensureRunning(this)
+            DashBleService.ensureRunning(this)
             val navText = if (title.isNotBlank()) "$title $text" else text
             // Distance and road line, from either Maps layout (issue #8: newer
             // Maps puts "400 m · Turn left onto X" all in the title).
@@ -159,9 +159,9 @@ class AppNotificationListener : NotificationListenerService() {
             // blanks the artist line (guidance alone never writes TURN_INFO).
             val track = NotificationRepository.currentTrack.value
             val farMeters = distance?.let { parseDistanceMeters(it) }
-            if (settings.farTurnMusicEnabled && !BccuConnectionService.isTvs && track != null && farMeters != null && farMeters >= FAR_TURN_METERS) {
+            if (settings.farTurnMusicEnabled && !DashBleService.isTvs && track != null && farMeters != null && farMeters >= FAR_TURN_METERS) {
                 val (songTitle, artist) = com.tvsdash.app.dash.IdleDashboard.splitTrack(track)
-                BccuConnectionService.sendDashTextIfRunning(
+                DashBleService.sendDashTextIfRunning(
                     distance = distance,
                     info = artist,
                     road = songTitle,
@@ -169,7 +169,7 @@ class AppNotificationListener : NotificationListenerService() {
                     remaining = remainingDistanceText,
                 )
             } else {
-                BccuConnectionService.sendDashTextIfRunning(
+                DashBleService.sendDashTextIfRunning(
                     distance = distance,
                     info = "",
                     road = road,
@@ -179,7 +179,7 @@ class AppNotificationListener : NotificationListenerService() {
             }
             captureManeuverIconIfEnabled(sbn, title, text)
             val guessedIcon = TurnIconHeuristic.guessDirection(this, sbn)
-            guessedIcon?.let { BccuConnectionService.sendTurnIconIfRunning(it) }
+            guessedIcon?.let { DashBleService.sendTurnIconIfRunning(it) }
             // Stereo approach beeps: left ear = left turn, right ear = right turn,
             // faster pattern as the distance (the notification title) shrinks.
             // Ducked to a background hum while the bike is provably waiting
@@ -256,9 +256,9 @@ class AppNotificationListener : NotificationListenerService() {
         )
         // Quick-mute: still record the notification in the in-app feed, but skip
         // pushing non-navigation notifications to the dash while mirroring is off.
-        val dashAllowed = !BccuConnectionService.isTvs || packageName in TVS_DASH_APPS
+        val dashAllowed = !DashBleService.isTvs || packageName in TVS_DASH_APPS
         if (settings.mirrorEnabled && dashAllowed) {
-            BccuConnectionService.sendNotificationIfRunning(combined, dashIcon)
+            DashBleService.sendNotificationIfRunning(combined, dashIcon)
             audit(NotificationAudit.Verdict.MIRRORED, "Sent to dash banner")
         } else {
             audit(NotificationAudit.Verdict.CAPTURED, "Mirroring off - kept in-app only")
@@ -327,7 +327,7 @@ class AppNotificationListener : NotificationListenerService() {
     }
 
     /** Best-effort maneuver label for the Direction screen, derived from the guessed turn icon. */
-    private fun maneuverTextFor(icon: com.tvsdash.app.ble.BccuProtocol.TurnIcon?): String? {
+    private fun maneuverTextFor(icon: com.tvsdash.app.ble.DashProtocol.TurnIcon?): String? {
         val name = icon?.name ?: return null
         return when {
             name.contains("LEFT") -> "Turn left onto"
@@ -353,7 +353,7 @@ class AppNotificationListener : NotificationListenerService() {
             // dedup on every raw removal made the same turn beep again on each
             // repost. The service's debounced clearGuidance() resets it instead,
             // only when navigation has genuinely ended.
-            BccuConnectionService.clearGuidanceIfRunning()
+            DashBleService.clearGuidanceIfRunning()
             NotificationRepository.clearNav()
         }
     }

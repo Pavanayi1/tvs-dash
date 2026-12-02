@@ -1,7 +1,7 @@
 package com.tvsdash.app.dash
 
-import com.tvsdash.app.ble.BccuConnectionService
-import com.tvsdash.app.ble.BccuProtocol
+import com.tvsdash.app.ble.DashBleService
+import com.tvsdash.app.ble.DashProtocol
 import com.tvsdash.app.logging.AppLogger
 import com.tvsdash.app.notifications.NotificationRepository
 import com.tvsdash.app.settings.AppSettings
@@ -26,7 +26,7 @@ import java.util.Locale
  * exact same payloads for alignment testing.
  */
 class IdleDashboard(
-    private val service: BccuConnectionService,
+    private val service: DashBleService,
     private val scope: CoroutineScope,
 ) {
 
@@ -38,7 +38,7 @@ class IdleDashboard(
         val road: String,
         val eta: String,
         val remaining: String,
-        val icon: BccuProtocol.TurnIcon? = null,
+        val icon: DashProtocol.TurnIcon? = null,
     )
 
     private var cardIndex = 0
@@ -57,7 +57,7 @@ class IdleDashboard(
         scope.launch {
             while (isActive) {
                 val active = settings.idleDashEnabled &&
-                    BccuConnectionService.connectionState.value == BccuConnectionService.ConnectionState.AUTHENTICATED &&
+                    DashBleService.connectionState.value == DashBleService.ConnectionState.AUTHENTICATED &&
                     NotificationRepository.navGuidance.value == null
                 if (!active) {
                     if (showing) {
@@ -115,7 +115,7 @@ class IdleDashboard(
             val date = SimpleDateFormat("EEE d MMM", Locale.US).format(now)
             return Card(
                 label = "CLOCK", distance = time, info = "", road = date, eta = time, remaining = "",
-                icon = BccuProtocol.TurnIcon.PASS_STATION,
+                icon = DashProtocol.TurnIcon.PASS_STATION,
             )
         }
 
@@ -133,7 +133,7 @@ class IdleDashboard(
             val big = remainingSec?.let { "-%d:%02d".format(it / 60, it % 60) } ?: "MUSIC"
             return Card(
                 label = "MUSIC", distance = big, info = artist, road = title, eta = "", remaining = "",
-                icon = BccuProtocol.TurnIcon.START,
+                icon = DashProtocol.TurnIcon.START,
             )
         }
 
@@ -146,7 +146,7 @@ class IdleDashboard(
             road = "${w.tempC}C ${w.condition} fl ${w.feelsC}C",
             eta = "",
             remaining = "",
-            icon = BccuProtocol.TurnIcon.HEAD_TO,
+            icon = DashProtocol.TurnIcon.HEAD_TO,
         )
     }
 }

@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * GPS overspeed monitor with hysteresis, hosted by BccuConnectionService (the
+ * GPS overspeed monitor with hysteresis, hosted by DashBleService (the
  * app's long-lived foreground service). While the measured GPS speed exceeds
  * the configured limit (default 80 km/h) an ongoing high-priority notification
  * shows the LIVE speed, updated on every fix, plus a warning tone; it keeps
@@ -152,7 +152,7 @@ class SpeedMonitor(private val context: Context) : LocationListener {
             lastDashSentAtMs = now
             // Low-priority banner write: yields to any mirrored message that is
             // currently scrolling, instead of cancelling it every second.
-            com.tvsdash.app.ble.BccuConnectionService.sendSpeedBannerIfRunning("OVERSPEED $speedInt")
+            com.tvsdash.app.ble.DashBleService.sendSpeedBannerIfRunning("OVERSPEED $speedInt")
         }
         // Re-arm the staleness watchdog on every fix while alerting.
         staleHandler.removeCallbacks(staleClear)

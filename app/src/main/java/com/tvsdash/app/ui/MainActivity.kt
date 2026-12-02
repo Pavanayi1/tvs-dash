@@ -29,8 +29,8 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.tvsdash.app.audio.CallAudioRouter
 import com.tvsdash.app.audio.MediaControlBridge
-import com.tvsdash.app.ble.BccuConnectionService
-import com.tvsdash.app.ble.BccuProtocol
+import com.tvsdash.app.ble.DashBleService
+import com.tvsdash.app.ble.DashProtocol
 import com.tvsdash.app.controller.ControllerScreen
 import com.tvsdash.app.controller.ControllerStateMachine
 import com.tvsdash.app.logging.AppLogger
@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
         // The long-lived connection service usually starts BEFORE this async
         // grant lands - tell it to re-check location-gated features (overspeed
         // monitor, route recorder, FGS location type) now.
-        BccuConnectionService.reevaluateLocationIfRunning()
+        DashBleService.reevaluateLocationIfRunning()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -132,7 +132,7 @@ class MainActivity : ComponentActivity() {
         // covers the "app never opened" cases (boot, bike back in range).
         // Opening the app is the rider un-quitting.
         settings.userQuit = false
-        settings.bondedDeviceAddress?.let { BccuConnectionService.start(this, it) }
+        settings.bondedDeviceAddress?.let { DashBleService.start(this, it) }
 
         var callRingingState = mutableStateOf(false)
         actions = object : ControllerStateMachine.Actions {
@@ -184,14 +184,14 @@ class MainActivity : ComponentActivity() {
                 // TVS build: no handlebar remote, so no "RMT EXIT IN 5 SEC" on the dash.
             }
             override fun showRemoteModePicker() {
-                BccuConnectionService.showModeOverlayIfRunning()
+                // TVS build: no handlebar remote mode picker.
             }
             override fun exitApp() {
                 // Stop the foreground service (removes its ongoing notification),
                 // cancel any of our notifications, then remove the app task entirely.
                 // Persisted, so nothing restarts the service behind the rider's back.
                 settings.userQuit = true
-                BccuConnectionService.stop(this@MainActivity)
+                DashBleService.stop(this@MainActivity)
                 (getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager).cancelAll()
                 finishAndRemoveTask()
             }
@@ -223,22 +223,6 @@ class MainActivity : ComponentActivity() {
             callStateMonitor.start()
         }
 
-        // Drive the state machine from RCM button events. EXCEPTION: when the
-        // handlebar-gamepad is enabled AND Navigator is in the background, the
-        // buttons belong to the accessibility gamepad (to control other apps) —
-        // so we must NOT also feed them to the media/menu state machine, or media
-        // would swallow Up/Down/Set and only Back would appear to work.
-        lifecycleScope.launch {
-            BccuConnectionService.buttonEvents.collect { button ->
-                try {
-                    AppLogger.log("Controller", "Button=$button screen=${stateMachine.screen} callRinging=${stateMachine.isCallRinging}")
-                    stateMachine.onButton(button, System.currentTimeMillis(), NotificationRepository.entries.value.size)
-                    AppLogger.log("Controller", "-> screen=${stateMachine.screen} gridSelection=${stateMachine.gridSelection}")
-                } catch (e: Exception) {
-                    AppLogger.log("Controller", "!! Handling button=$button threw: $e")
-                }
-            }
-        }
         // Inactivity watchdog tick.
         lifecycleScope.launch {
             while (true) {
@@ -248,8 +232,8 @@ class MainActivity : ComponentActivity() {
         }
         // On disconnect, drop back to idle and let whatever was showing (e.g. Maps) remain visible.
         lifecycleScope.launch {
-            BccuConnectionService.connectionState.collect { state ->
-                if (state == BccuConnectionService.ConnectionState.DISCONNECTED) {
+            DashBleService.connectionState.collect { state ->
+                if (state == DashBleService.ConnectionState.DISCONNECTED) {
                     stateMachine.reset()
                 }
             }
@@ -259,7 +243,7 @@ class MainActivity : ComponentActivity() {
         // stack: the service can't finish us, so it broadcasts and we do.
         finishReceiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(c: android.content.Context?, i: Intent?) {
-                if (i?.action == BccuConnectionService.ACTION_IDLE_SHUTDOWN) {
+                if (i?.action == DashBleService.ACTION_IDLE_SHUTDOWN) {
                     AppLogger.log("Idle", "Service idled out with no vehicle - closing the app")
                 }
                 finishAndRemoveTask()
@@ -267,8 +251,8 @@ class MainActivity : ComponentActivity() {
         }.also {
             // Same handling for both: the notification's Exit action, and the
             // service shutting itself down after 10 minutes with no bike.
-            val filter = android.content.IntentFilter(BccuConnectionService.ACTION_FINISH_ACTIVITY)
-            filter.addAction(BccuConnectionService.ACTION_IDLE_SHUTDOWN)
+            val filter = android.content.IntentFilter(DashBleService.ACTION_FINISH_ACTIVITY)
+            filter.addAction(DashBleService.ACTION_IDLE_SHUTDOWN)
             if (Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(it, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
             } else {
@@ -385,7 +369,7 @@ class MainActivity : ComponentActivity() {
         // While visible we're eligible for while-in-use location even without
         // background permission - let the service (re)claim the location FGS
         // type and start any location features that were waiting on it.
-        BccuConnectionService.reevaluateLocationIfRunning()
+        DashBleService.reevaluateLocationIfRunning()
     }
 
     override fun onPause() {
@@ -490,12 +474,12 @@ private fun NavigatorApp(
 
     // Connect greeting: when the bike authenticates, show a brief "Hi <name>!"
     // banner with the walking-person icon over whatever screen is up.
-    val connState by BccuConnectionService.connectionState.collectAsState()
+    val connState by DashBleService.connectionState.collectAsState()
     var showGreeting by remember { mutableStateOf(false) }
     var prevConn by remember { mutableStateOf(connState) }
     LaunchedEffect(connState) {
-        if (connState == BccuConnectionService.ConnectionState.AUTHENTICATED &&
-            prevConn != BccuConnectionService.ConnectionState.AUTHENTICATED
+        if (connState == DashBleService.ConnectionState.AUTHENTICATED &&
+            prevConn != DashBleService.ConnectionState.AUTHENTICATED
         ) {
             showGreeting = true
             delay(4000)
@@ -589,7 +573,7 @@ private fun NavigatorApp(
                     settings.bondedDeviceAddress?.let { settings.clearPairedBefore(it) }
                     settings.bondedDeviceAddress = null
                     settings.bondedDeviceName = null
-                    BccuConnectionService.stop(context)
+                    DashBleService.stop(context)
                     stateMachine.reset()
                     route = AppRoute.PAIRING
                 }
