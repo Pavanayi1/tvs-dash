@@ -166,7 +166,7 @@ class DashBleService : LifecycleService() {
         val smartButton: SharedFlow<String> = _smartButton
 
         /** True while the connected dash is a TVS apache112 cluster. */
-        val isTvs: Boolean get() = runningInstance?.tvsReady == true
+        val isTvs: Boolean get() = runningInstance?.let { it.tvsReady || it.entorqVariant != null } == true
 
         /** Show an incoming caller's name on the dash (from the dialer's call notification). */
         fun sendCallerIfRunning(name: String) {
@@ -405,6 +405,19 @@ class DashBleService : LifecycleService() {
     private var connectingSinceMs: Long = 0L
     private var pendingAutoConnect: Boolean = false
 
+    // ---------------- TVS ENTORQ (binary) cluster session ----------------
+    /** Non-null once a newer binary ("ENTORQ") cluster is streaming; holds its byte-layout. */
+    @Volatile private var entorqVariant: TvsBinaryProtocol.Variant? = null
+    private var entorqCyclicJob: Job? = null
+    /** Call state the binary keep-alive frame reports to the dash (ringing/accepted/ended/idle). */
+    @Volatile private var entorqCallStatus: Int = TvsBinaryProtocol.CALL_IDLE
+    /** True while a newer binary cluster is the active session. */
+    private fun entorqActive(): Boolean = entorqVariant != null
+    /** Either verified cluster is live and ready for content writes. */
+    private fun dashReady(): Boolean = tvsReady || entorqActive()
+    /** Verbose per-frame logging for the experimental binary path (RX/TX hex). */
+    private fun binLog(msg: String) = AppLogger.log("TVSbin", msg)
+
     // ---------------- TVS apache112 cluster session ----------------
     /** True once the TVS handshake ran and the cluster is streaming - the TVS "authenticated". */
     @Volatile private var tvsReady = false
@@ -516,6 +529,76 @@ class DashBleService : LifecycleService() {
         tvsCallJob?.cancel(); tvsCallJob = null
         btnDecideJob?.cancel(); btnDecideJob = null
         navPicto = null
+        stopEntorqSession()
+    }
+
+    /**
+     * Subscribe to the newer unified "ENTORQ" binary cluster and stream its
+     * telemetry. This dialect (service 5456534D-…, notify 5354 / write 5352,
+     * 0x5A/0x5B binary frames) is used by newer-firmware Ntorq/Jupiter/Raider/
+     * iQube/TVS X/Apache clusters — NOT the N112 this app was verified on.
+     * UNVERIFIED: no such cluster to test against; best-effort.
+     */
+    private fun startEntorqSession(g: BluetoothGatt) {
+        val model = AppSettings(this).bikeModel
+        entorqVariant = model.clusterSupport().variant ?: TvsBinaryProtocol.Variant.APACHE
+        AppLogger.log("TVS", "ENTORQ binary cluster detected (${model.label}, variant=$entorqVariant) — subscribing 5354 + binary handshake on 5352")
+        if (System.currentTimeMillis() - _tvsTelemetry.value.lastRxMs > 10 * 60_000L) com.tvsdash.app.analytics.LiveRideStats.reset()
+        g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+        enableNotification(TvsBinaryProtocol.CHAR_NOTIFY)
+        entorqCallStatus = TvsBinaryProtocol.CALL_IDLE
+        lifecycleScope.launch {
+            delay(300)
+            for (f in TvsBinaryProtocol.handshake()) { binLog("TX handshake ${TvsBinaryProtocol.hex(f)}"); entorqWrite(f); delay(80) }
+            handshakeTimeoutJob?.cancel(); handshakeTimeoutJob = null
+            handshakeRecoveries = 0
+            stopBleScan()
+            _connectionState.value = ConnectionState.AUTHENTICATED
+            AppLogger.log("TVS", ">>> CONNECTED (ENTORQ binary, streaming) <<<  [experimental]")
+            binLog("session up: variant=$entorqVariant notify=${TvsBinaryProtocol.CHAR_NOTIFY} write=${TvsBinaryProtocol.CHAR_WRITE} — logging every RX/TX frame for testing")
+            currentDeviceAddress?.let { AppSettings(this@DashBleService).markPairedBefore(it) }
+            updateForegroundNotification("Connected (experimental)")
+            startRssiPolling()
+            entorqCyclicJob?.cancel()
+            entorqCyclicJob = lifecycleScope.launch {
+                while (isActive) {
+                    delay(TvsBinaryProtocol.CYCLIC_MS)
+                    if (dashBusy()) continue
+                    val f = TvsBinaryProtocol.mobileDataFrame(entorqCallStatus)
+                    binLog("TX keepalive(5B4A) call=${entorqCallStatus} ${TvsBinaryProtocol.hex(f)}")
+                    entorqWrite(f, coalesceKey = java.util.UUID.nameUUIDFromBytes("entorq-4a".toByteArray()), keepAlive = true)
+                }
+            }
+        }
+    }
+
+    private fun stopEntorqSession() {
+        entorqVariant = null
+        entorqCallStatus = TvsBinaryProtocol.CALL_IDLE
+        entorqCyclicJob?.cancel(); entorqCyclicJob = null
+    }
+
+    /** Write a frame to the ENTORQ cluster (write-WITH-response, as the official app does). */
+    private fun entorqWrite(frame: ByteArray, coalesceKey: java.util.UUID? = null, keepAlive: Boolean = false) {
+        if (!keepAlive) lastContentWriteMs = System.currentTimeMillis()
+        writeCharacteristic(TvsBinaryProtocol.CHAR_WRITE, frame, coalesceKey = coalesceKey, noResponse = false, quiet = coalesceKey != null)
+    }
+
+    private fun handleEntorqNotify(value: ByteArray) {
+        val variant = entorqVariant ?: return
+        val now = System.currentTimeMillis()
+        val before = _tvsTelemetry.value
+        val t = TvsBinaryProtocol.decode(value, variant, before, now)
+        val id = if (value.size > 1) "%02X".format(value[1].toInt() and 0xFF) else "??"
+        val changed = t != before
+        binLog("RX id=0x$id len=${value.size} ${TvsBinaryProtocol.hex(value)}" +
+            if (changed) "  -> spd=${t.speedKmh} rpm=${t.rpm} gear=${t.gear} odo=${t.odometerKm} fuel/soc=${t.fuelRaw}" else "  (no field change)")
+        _tvsTelemetry.value = t
+        t.speedKmh?.let { com.tvsdash.app.location.RouteRecorder.bikeSpeedKmh = it }
+        t.rpm?.let { com.tvsdash.app.location.RouteRecorder.bikeRpm = it }
+        t.gear?.let { com.tvsdash.app.location.RouteRecorder.bikeGear = it }
+        com.tvsdash.app.analytics.LiveRideStats.onTelemetry(t.speedKmh, t.rpm, t.odometerKm, now)
+        t.rpm?.let { com.tvsdash.app.audio.TurnBeeper.engineOn = it > 300 }
     }
 
     private fun handleTvsNotify(value: ByteArray) {
@@ -600,38 +683,53 @@ class DashBleService : LifecycleService() {
     }
 
     fun sendCaller(name: String) {
-        if (!tvsReady) return
+        if (!dashReady()) return
         val text = asciiClean(name).ifBlank { "Incoming call" }
         callerSetMs = System.currentTimeMillis()
         if (text != callerText || tvsCallJob?.isActive != true) AppLogger.log("TVS", "caller -> dash: \"$text\"")
         callerText = text
         if (tvsCallJob?.isActive == true) return
-        // The cluster drops the call screen unless it keeps hearing the 'C'
+        // The cluster drops the call screen unless it keeps hearing the caller
         // frame: the official app re-sends it every 400 ms until the call ends.
         tvsCallJob = lifecycleScope.launch {
             var sawCall = false
             var frames = 0
-            while (isActive && tvsReady) {
+            if (entorqActive()) entorqCallStatus = TvsBinaryProtocol.CALL_RINGING
+            while (isActive && dashReady()) {
                 val now = System.currentTimeMillis()
                 val live = callActive() || now < callTestUntilMs
                 if (live) sawCall = true
                 // Stop once the call is over (or if the notification never became a call).
                 if (!live && (sawCall || now - callerSetMs > 5_000)) break
-                tvsWrite(TvsProtocol.callerFrame(callerText), coalesceKey = tvsCallKey)
+                if (entorqActive()) {
+                    val cf = TvsBinaryProtocol.callerFrame(callerText)
+                    binLog("TX caller(5B43) \"$callerText\" ${TvsBinaryProtocol.hex(cf)}")
+                    entorqWrite(cf, coalesceKey = tvsCallKey)
+                } else {
+                    tvsWrite(TvsProtocol.callerFrame(callerText), coalesceKey = tvsCallKey)
+                }
                 frames++
                 delay(400)
             }
             AppLogger.log("TVS", "call screen released after $frames frames")
-            if (tvsReady) {
+            if (dashReady()) {
                 // As the official app does when a call ends: clear the caller screen.
-                tvsWrite(TvsProtocol.CLEAR_CALLER, coalesceKey = tvsCallKey)
+                if (entorqActive()) {
+                    entorqCallStatus = TvsBinaryProtocol.CALL_ENDED
+                    val cf = TvsBinaryProtocol.mobileDataFrame(TvsBinaryProtocol.CALL_ENDED)
+                    binLog("TX call-ended(5B4A) ${TvsBinaryProtocol.hex(cf)}")
+                    entorqWrite(cf, coalesceKey = tvsCallKey)
+                    entorqCallStatus = TvsBinaryProtocol.CALL_IDLE
+                } else {
+                    tvsWrite(TvsProtocol.CLEAR_CALLER, coalesceKey = tvsCallKey)
+                }
                 if (navActive()) touchNav()
             }
         }
     }
 
     fun tvsTestNav(picto: Int, meters: Int, text: String) {
-        if (!tvsReady) return
+        if (!dashReady()) return
         navPicto = picto; navMeters = meters; navLine1 = text; navLine2 = ""
         touchNav()
     }
@@ -646,12 +744,32 @@ class DashBleService : LifecycleService() {
             // One Maps update writes distance, road and icon back to back; let
             // them all land before the first frame so it isn't a half-built one.
             delay(200)
-            while (isActive && tvsReady) {
+            while (isActive && dashReady()) {
                 val p = navPicto
                 // One display area: a message page or the call screen owns it
                 // for now - don't stamp the nav frame over it.
                 if (p != null && (System.currentTimeMillis() < bannerUntilMs || callActive() || tvsCallJob?.isActive == true)) {
                     delay(300)
+                    continue
+                }
+                // Binary ("ENTORQ") cluster: two-frame nav (5A 4E control + 5B 4F text).
+                // Picto ids are best-effort and logged so a real-bike tester can map them.
+                if (p != null && entorqActive()) {
+                    val road = TvsProtocol.roadOnly(navLine1).ifBlank { navLine1 }.ifBlank { navLine2 }
+                    val picto = TvsBinaryProtocol.clusterPicto(p)
+                    val total = if (navRemainingM == Int.MAX_VALUE) 0 else navRemainingM
+                    val ctrl = TvsBinaryProtocol.navControlFrame(navMeters, 0, total, picto, road.length, active = true)
+                    val txt = TvsBinaryProtocol.navTextFrame(road)
+                    val sig = "$picto/$navMeters/$road"
+                    if (sig != lastNavSig) {
+                        lastNavSig = sig
+                        binLog("TX nav ctrl(5A4E) picto=$picto(n112=$p) ${navMeters}m total=${total}m ${TvsBinaryProtocol.hex(ctrl)}")
+                        binLog("TX nav text(5B4F) \"$road\" ${TvsBinaryProtocol.hex(txt)}")
+                    }
+                    entorqWrite(ctrl, coalesceKey = tvsNavKey)
+                    delay(80)
+                    entorqWrite(txt, coalesceKey = tvsNavOKey)
+                    delay(TvsProtocol.NAV_RESEND_MS)
                     continue
                 }
                 if (p != null) {
@@ -739,7 +857,14 @@ class DashBleService : LifecycleService() {
 
     private fun stopNavLatch() {
         tvsNavJob?.cancel(); tvsNavJob = null
+        // Binary cluster: tell the dash navigation has stopped (onOff = 0x00).
+        if (entorqActive() && lastNavSig.isNotEmpty()) {
+            val off = TvsBinaryProtocol.navControlFrame(0, 0, 0, 0, 0, active = false)
+            binLog("TX nav off(5A4E) ${TvsBinaryProtocol.hex(off)}")
+            entorqWrite(off, coalesceKey = tvsNavKey)
+        }
         navPicto = null; navLine1 = ""; navLine2 = ""; navMeters = 0; navRemainingM = Int.MAX_VALUE; arrivalSeenMs = 0L
+        lastNavSig = ""
     }
 
     /** A track change that arrived inside the 400 m quiet zone, shown once it's clear. */
@@ -765,6 +890,23 @@ class DashBleService : LifecycleService() {
                         tvsTestNav(picto, dist, t)
                     }
                     "com.tvsdash.app.TEXTTEST" -> tvsMessage(i.getStringExtra("t") ?: "Hello", MSG_MESSAGE)
+                    "com.tvsdash.app.TELETEST" -> {
+                        // Inject sample telemetry so the live dash can be shown/filmed
+                        // without a bike on the other end (debug builds only).
+                        val now = System.currentTimeMillis()
+                        _tvsTelemetry.value = TvsProtocol.Telemetry(
+                            speedKmh = i.getIntExtra("speed", 68),
+                            rpm = i.getIntExtra("rpm", 6200),
+                            gear = i.getIntExtra("gear", 4),
+                            odometerKm = i.getIntExtra("odo", 12348),
+                            fuelRaw = i.getIntExtra("fuel", 70),
+                            lastRxMs = now,
+                        )
+                        com.tvsdash.app.analytics.LiveRideStats.onTelemetry(
+                            i.getIntExtra("speed", 68), i.getIntExtra("rpm", 6200), i.getIntExtra("odo", 12348), now)
+                        if (i.getBooleanExtra("online", true)) _connectionState.value = ConnectionState.AUTHENTICATED
+                        AppLogger.log("TVS", "TELETEST injected speed=${_tvsTelemetry.value.speedKmh} rpm=${_tvsTelemetry.value.rpm}")
+                    }
                     "com.tvsdash.app.NAVSTOP" -> clearGuidance()
                     "com.tvsdash.app.CALLTEST" -> {
                         callTestUntilMs = System.currentTimeMillis() + i.getIntExtra("secs", 20) * 1000L
@@ -775,7 +917,7 @@ class DashBleService : LifecycleService() {
         }
         val f = android.content.IntentFilter().apply {
             addAction("com.tvsdash.app.NAVTEST"); addAction("com.tvsdash.app.TEXTTEST"); addAction("com.tvsdash.app.NAVSTOP")
-            addAction("com.tvsdash.app.CALLTEST")
+            addAction("com.tvsdash.app.CALLTEST"); addAction("com.tvsdash.app.TELETEST")
         }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, Context.RECEIVER_EXPORTED)
         else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(r, f)
@@ -1383,8 +1525,23 @@ class DashBleService : LifecycleService() {
                     startTvsSession(g)
                     return
                 }
-                AppLogger.log("BLE", "!! No TVS SmartXonnect service (5500) on this dash - unsupported")
-                updateForegroundNotification("Unsupported dash — see Logs")
+                // Newer unified "ENTORQ" binary cluster (Ntorq/Jupiter/Raider/iQube/
+                // TVS X / newer Apache). Different service + binary framing from N112.
+                if (g.getService(TvsBinaryProtocol.SERVICE) != null || g.getService(TvsBinaryProtocol.SERVICE_U388) != null) {
+                    startEntorqSession(g)
+                    return
+                }
+                // Say *why*, based on the bike the rider picked: the legacy TFT
+                // clusters encrypt their link, the 2018 Ntorq is classic-SPP, and
+                // the plaintext legacy clusters need a one-time GATT capture.
+                val support = AppSettings(this@DashBleService).bikeModel.clusterSupport()
+                AppLogger.log("BLE", "!! No known TVS service on this dash. ${AppSettings(this@DashBleService).bikeModel.label}: ${support.level} — ${support.note}")
+                val status = when (support.level) {
+                    SupportLevel.NEEDS_KEY -> "Cluster encrypts its link — not supported"
+                    SupportLevel.NEEDS_CLASSIC_BT -> "Needs classic Bluetooth — not supported"
+                    else -> "Unknown cluster — export Logs to add it"
+                }
+                updateForegroundNotification(status)
             } catch (e: Exception) {
                 AppLogger.log("BLE", "!! onServicesDiscovered threw: $e")
             }
@@ -1416,7 +1573,8 @@ class DashBleService : LifecycleService() {
                 // Pace writes to the TVS cluster like the official app (it waits
                 // 100 ms after every frame): back-to-back write-without-response
                 // frames can be dropped by the cluster's radio.
-                if (c.uuid == TvsProtocol.CHAR_WRITE) gattHandler.postDelayed({ gattOpFinished() }, TVS_WRITE_GAP_MS)
+                if (c.uuid == TvsProtocol.CHAR_WRITE || c.uuid == TvsBinaryProtocol.CHAR_WRITE)
+                    gattHandler.postDelayed({ gattOpFinished() }, TVS_WRITE_GAP_MS)
                 else gattOpFinished()
             } catch (e: Exception) {
                 AppLogger.log("BLE", "!! onCharacteristicWrite threw: $e")
@@ -1478,6 +1636,7 @@ class DashBleService : LifecycleService() {
     }
 
     private fun handleIncoming(uuid: java.util.UUID, value: ByteArray) {
+        if (uuid == TvsBinaryProtocol.CHAR_NOTIFY) { handleEntorqNotify(value); return }
         if (uuid == TvsProtocol.CHAR_NOTIFY) handleTvsNotify(value)
     }
 
@@ -1604,7 +1763,7 @@ class DashBleService : LifecycleService() {
     @Volatile private var navFrameCodec: String? = null
 
     fun sendTurnIcon(icon: DashProtocol.TurnIcon, visibility: DashProtocol.Visibility = DashProtocol.Visibility.FULL) {
-        if (!tvsReady || visibility == DashProtocol.Visibility.OFF) return
+        if (!dashReady() || visibility == DashProtocol.Visibility.OFF) return
         val p = TvsProtocol.pictoFor(icon) ?: return
         if (p != navPicto) AppLogger.log("Dash", "TVS picto ${icon.name} -> $p")
         navPicto = p
@@ -1633,10 +1792,13 @@ class DashBleService : LifecycleService() {
     }
 
     fun sendNotification(rawText: String, icon: DashProtocol.NotificationIcon) {
-        if (!tvsReady) return
+        if (!dashReady()) return
         if (icon == DashProtocol.NotificationIcon.NOTIFICATION_REROUTING) {
             navPicto = TvsProtocol.P_REROUTE; touchNav(); return
         }
+        // Binary ("ENTORQ") cluster: nav + calls are wired; message/notification
+        // banners and music are a follow-up, so stop here.
+        if (entorqActive()) return
         tvsMessage(rawText, if (icon == DashProtocol.NotificationIcon.INFORMATION || icon == DashProtocol.NotificationIcon.TARGET_REACHED) MSG_STATUS else MSG_MESSAGE)
     }
 
@@ -1744,7 +1906,7 @@ class DashBleService : LifecycleService() {
      * characteristic unchanged.
      */
     fun sendGuidance(distanceText: String?, roadText: String?, etaText: String? = null, remainingDistanceText: String? = null) {
-        if (!tvsReady) return
+        if (!dashReady()) return
         guidanceClearJob?.cancel()
         if (distanceText != null) writeLabelSlot(DashProtocol.TURN_DISTANCE, distanceText, DashProtocol.TURN_DISTANCE_MAX)
         if (roadText != null) writeLabelSlot(DashProtocol.TURN_ROAD, roadText, DashProtocol.TURN_ROAD_MAX)

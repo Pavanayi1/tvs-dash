@@ -1,4 +1,6 @@
 package com.tvsdash.app.ui.screens
+import com.tvsdash.app.ble.clusterSupport
+import androidx.compose.foundation.horizontalScroll
 
 import android.content.Intent
 import android.provider.Settings as AndroidSettings
@@ -569,21 +571,30 @@ private fun ColumnScope.NameStep(
 @Composable
 fun BikeModelPicker(settings: AppSettings, onChanged: (com.tvsdash.app.ui.components.BikeModel) -> Unit = {}) {
     var model by remember { mutableStateOf(settings.bikeModel) }
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-        listOf(
-            com.tvsdash.app.ui.components.BikeModel.RTR_160,
-            com.tvsdash.app.ui.components.BikeModel.RTR_200,
-        ).forEach { option ->
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+    ) {
+        com.tvsdash.app.ui.components.BikeModel.entries.forEach { option ->
             val selected = option == model
-            val art = com.tvsdash.app.ui.components.bikeArtFor(com.tvsdash.app.ui.theme.Brand.KTM, option)
+            // Honest per-model support: verified (green), experimental (amber), unsupported (red).
+            val support = option.clusterSupport()
+            val dot = when (support.level) {
+                com.tvsdash.app.ble.SupportLevel.VERIFIED -> androidx.compose.ui.graphics.Color(0xFF3DDC84)
+                com.tvsdash.app.ble.SupportLevel.EXPERIMENTAL -> androidx.compose.ui.graphics.Color(0xFFF5A300)
+                else -> androidx.compose.ui.graphics.Color(0xFFE5484D)
+            }
             Column(
                 modifier = Modifier
-                    .weight(1f)
+                    .width(150.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(art.cardColor)
+                    .background(androidx.compose.ui.graphics.Color(0xFF060709))
                     .border(
                         if (selected) 2.dp else 1.dp,
-                        if (selected) Ktm.Orange else Ktm.Border,
+                        if (selected) option.accent else Ktm.Border,
                         RoundedCornerShape(12.dp),
                     )
                     .clickable {
@@ -595,9 +606,7 @@ fun BikeModelPicker(settings: AppSettings, onChanged: (com.tvsdash.app.ui.compon
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 androidx.compose.foundation.Image(
-                    bitmap = com.tvsdash.app.ui.components.BikeBitmaps.get(
-                        androidx.compose.ui.platform.LocalContext.current, art.drawable,
-                    ),
+                    bitmap = com.tvsdash.app.ui.components.BikeBitmaps.get(ctx, option.art),
                     contentDescription = "TVS ${option.label}",
                     contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                     modifier = Modifier.fillMaxWidth().height(86.dp),
@@ -605,10 +614,26 @@ fun BikeModelPicker(settings: AppSettings, onChanged: (com.tvsdash.app.ui.compon
                 Spacer(Modifier.height(8.dp))
                 Text(
                     option.short,
-                    color = if (selected) Ktm.Orange else androidx.compose.ui.graphics.Color.White,
+                    color = if (selected) option.accent else androidx.compose.ui.graphics.Color.White,
                     fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold,
-                    fontStyle = FontStyle.Italic, fontSize = 18.sp,
+                    fontStyle = FontStyle.Italic, fontSize = 18.sp, maxLines = 1,
                 )
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(7.dp).clip(androidx.compose.foundation.shape.CircleShape).background(dot),
+                    )
+                    Text(
+                        when (support.level) {
+                            com.tvsdash.app.ble.SupportLevel.VERIFIED -> "Verified"
+                            com.tvsdash.app.ble.SupportLevel.EXPERIMENTAL -> "Experimental"
+                            com.tvsdash.app.ble.SupportLevel.NEEDS_KEY -> "Encrypted dash"
+                            com.tvsdash.app.ble.SupportLevel.NEEDS_CLASSIC_BT -> "Classic BT"
+                        },
+                        color = Ktm.Dim, fontFamily = Barlow, fontSize = 11.sp,
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
             }
         }
     }
