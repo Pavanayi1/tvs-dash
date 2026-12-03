@@ -55,7 +55,8 @@ private const val SEGMENTS = 36
  * Live Dash, TVS edition. Navigation-first: the next turn is the biggest
  * thing on screen; speed + gear are the second read; RPM is a segmented LED
  * bar that turns red past the 70% line; ride stats and the message ticker are
- * quiet underneath. No fuel (the cluster doesn't give a usable value).
+ * quiet underneath. Fuel (economy / burn rate / used / range) comes from the
+ * cluster's own ECU frames and appears once it starts streaming them.
  */
 @Composable
 fun LiveDashScreen(onBack: () -> Unit) {
@@ -228,6 +229,30 @@ private fun StatsRow(s: LiveRideStats.Snapshot, odo: Int?, now: Long) {
         Text("ODO %,d km · %d high-rev".format(it, s.highRevEvents), color = Txt3, fontFamily = JetBrainsMono, fontSize = 10.sp,
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
     }
+    // Fuel, straight from the cluster's own ECU frames - only shown once it streams them.
+    if (s.instantMileageKmL != null || s.rangeKm != null || s.fuelBars != null) FuelRow(s)
+}
+
+@Composable
+private fun FuelRow(s: LiveRideStats.Snapshot) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(16.dp)).background(Card).padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Stat("ECONOMY", s.instantMileageKmL?.let { "%.1f".format(it) } ?: "—", "km/L", Modifier.weight(1f))
+        Divider()
+        Stat("RATE", "%.1f".format(s.fuelRateLph), "L/h", Modifier.weight(1f))
+        Divider()
+        Stat("USED", "%.2f".format(s.fuelUsedL), "L", Modifier.weight(1f))
+        Divider()
+        Stat("RANGE", s.rangeKm?.let { "$it" } ?: "—", "km", Modifier.weight(1f))
+    }
+    Text(
+        "fuel from the cluster ECU · mileage provisional until checked on a ride" +
+            (s.fuelBars?.let { " · tank ${it} bars" } ?: ""),
+        color = Txt3, fontFamily = JetBrainsMono, fontSize = 9.sp,
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+    )
 }
 
 @Composable

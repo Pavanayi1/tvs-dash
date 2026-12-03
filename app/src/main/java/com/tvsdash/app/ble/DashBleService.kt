@@ -608,7 +608,10 @@ class DashBleService : LifecycleService() {
         t.speedKmh?.let { com.tvsdash.app.location.RouteRecorder.bikeSpeedKmh = it }
         t.rpm?.let { com.tvsdash.app.location.RouteRecorder.bikeRpm = it }
         t.gear?.let { com.tvsdash.app.location.RouteRecorder.bikeGear = it }
-        com.tvsdash.app.analytics.LiveRideStats.onTelemetry(t.speedKmh, t.rpm, t.odometerKm, now)
+        com.tvsdash.app.analytics.LiveRideStats.onTelemetry(
+            t.speedKmh, t.rpm, t.odometerKm, now,
+            mileageKmL = t.mileageKmL, dteKm = t.dteKm, fuelBars = t.fuelRaw,
+        )
         // Bike RPM is the truth for "engine running" (beats the phone's vibration guess).
         t.rpm?.let { com.tvsdash.app.audio.TurnBeeper.engineOn = it > 300 }
         if (btn != null) onSmartButtonFrame(btn, value)
@@ -899,11 +902,15 @@ class DashBleService : LifecycleService() {
                             rpm = i.getIntExtra("rpm", 6200),
                             gear = i.getIntExtra("gear", 4),
                             odometerKm = i.getIntExtra("odo", 12348),
-                            fuelRaw = i.getIntExtra("fuel", 70),
+                            fuelRaw = i.getIntExtra("fuel", 6),
+                            mileageKmLx10 = i.getIntExtra("mileage", 420),   // 42.0 km/L
+                            dteKm = i.getIntExtra("dte", 180),
                             lastRxMs = now,
                         )
                         com.tvsdash.app.analytics.LiveRideStats.onTelemetry(
-                            i.getIntExtra("speed", 68), i.getIntExtra("rpm", 6200), i.getIntExtra("odo", 12348), now)
+                            i.getIntExtra("speed", 68), i.getIntExtra("rpm", 6200), i.getIntExtra("odo", 12348), now,
+                            mileageKmL = i.getIntExtra("mileage", 420) / 10.0, dteKm = i.getIntExtra("dte", 180),
+                            fuelBars = i.getIntExtra("fuel", 6))
                         if (i.getBooleanExtra("online", true)) _connectionState.value = ConnectionState.AUTHENTICATED
                         AppLogger.log("TVS", "TELETEST injected speed=${_tvsTelemetry.value.speedKmh} rpm=${_tvsTelemetry.value.rpm}")
                     }

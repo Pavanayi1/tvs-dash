@@ -20,7 +20,7 @@ object TvsProtocol {
     /** Service UUID the official app's pairing scan filters on. */
     val SCAN_UUID: UUID = UUID.fromString("8ce255c1-200a-11e0-ac64-0800200c9a66")
 
-    /** Advertised names start with this ("TVS31102", "TVS31102xxxxxx"). */
+    /** Advertised names start with this ("TVS31102", "TVS3110230386"). */
     const val NAME_PREFIX = "TVS"
 
     /** Chars of line text the nav frame carries (cluster clips beyond this). */
@@ -224,10 +224,21 @@ object TvsProtocol {
         /** 0 = neutral. */
         val gear: Int? = null,
         val odometerKm: Int? = null,
-        /** Raw fuel byte (bars/percent - scale not yet confirmed on this cluster). */
+        /** Fuel tank level in bars, from the 'F' (0x46) frame (app treats < 2 as low fuel). */
         val fuelRaw: Int? = null,
+        /**
+         * Instant mileage ×10, from the 'G' (0x47) frame: real km/L = [mileageKmLx10] / 10.
+         * UNVERIFIED: the /10 scaling needs a sanity check against the cluster's own
+         * mileage number on a real ride.
+         */
+        val mileageKmLx10: Int? = null,
+        /** Distance-to-empty (range left) in km, from the 'C' (0x43) frame. */
+        val dteKm: Int? = null,
         val lastRxMs: Long = 0L,
-    )
+    ) {
+        /** Instant fuel economy in km/L, or null when the cluster isn't streaming it (e.g. standstill). */
+        val mileageKmL: Double? get() = mileageKmLx10?.let { it / 10.0 }
+    }
 
     /** One smart-button event from the cluster: 'Y' <value>. */
     data class ButtonEvent(val value: Int, val atMs: Long)
@@ -251,6 +262,14 @@ object TvsProtocol {
                 0x50 -> if (i + 1 < b.size) { t = t.copy(gear = u(i + 1)); i += 2; any = true } else i++
                 0x4F -> if (i + 3 < b.size) { t = t.copy(odometerKm = (u(i + 1) shl 16) or (u(i + 2) shl 8) or u(i + 3)); i += 5; any = true } else i++
                 0x46 -> if (i + 1 < b.size) { t = t.copy(fuelRaw = u(i + 1)); i += 2; any = true } else i++
+                // 'G' instant mileage: (b1<<8|b2)/10 km/L; b3 = unit flag. Skip the invalid sentinels.
+                0x47 -> if (i + 3 < b.size) {
+                    val v = (u(i + 1) shl 8) or u(i + 2)
+                    if (v != 0xFFFF && v != 255) t = t.copy(mileageKmLx10 = v)
+                    i += 4; any = true
+                } else i++
+                // 'C' distance-to-empty (range left) in km.
+                0x43 -> if (i + 2 < b.size) { t = t.copy(dteKm = (u(i + 1) shl 8) or u(i + 2)); i += 3; any = true } else i++
                 else -> i++
             }
         }
