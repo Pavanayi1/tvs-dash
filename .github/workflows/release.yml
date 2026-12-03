@@ -1,0 +1,91 @@
+name: Release
+
+# Push to main -> build a signed release APK -> publish a GitHub Release with a
+# changelog -> the installed app sees it and offers a one-tap in-app update.
+#
+# REQUIRED repository secrets (Settings -> Secrets and variables -> Actions):
+#   KEYSTORE_BASE64    = `base64 -w0 your-release.jks`
+#   KEYSTORE_PASSWORD  = keystore (store) password
+#   KEY_ALIAS          = key alias
+#   KEY_PASSWORD       = key password
+# Without them the signing step fails fast with a clear message (an unsigned APK
+# can't be installed). The keystore is NEVER committed — only the base64 secret.
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Compute versionCode (days since epoch — matches app/build.gradle.kts)
+        id: vc
+        run: echo "vc=$(( $(date -u +%s) / 86400 ))" >> "$GITHUB_OUTPUT"
+
+      - name: Configure signing from secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Missing signing secrets. Add KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "RELEASE_STORE_FILE=$RUNNER_TEMP/release.jks"
+            echo "RELEASE_STORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "RELEASE_KEY_ALIAS=$KEY_ALIAS"
+            echo "RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> local.properties
+
+      - name: Build signed release APK
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Name the APK with its versionCode
+        id: apk
+        run: |
+          SRC=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          if [ -z "$SRC" ]; then echo "::error::No release APK produced"; exit 1; fi
+          DST="tvs-dash-${{ steps.vc.outputs.vc }}.apk"
+          cp "$SRC" "$DST"
+          echo "path=$DST" >> "$GITHUB_OUTPUT"
+
+      - name: Build changelog from commits (or CHANGELOG.md if present)
+        id: notes
+        run: |
+          if [ -f CHANGELOG.md ]; then
+            cp CHANGELOG.md NOTES.md
+          else
+            PREV=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
+            RANGE=""; [ -n "$PREV" ] && RANGE="$PREV..HEAD"
+            echo "## What's new" > NOTES.md
+            git log $RANGE --no-merges --pretty='- %s' | grep -viE '^- (Co-Authored-By|Merge )' >> NOTES.md || true
+            # Fallback if the range was empty.
+            [ "$(wc -l < NOTES.md)" -lt 2 ] && echo "- Latest build from main." >> NOTES.md || true
+          fi
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${{ steps.vc.outputs.vc }}-${{ github.run_number }}"
+          gh release create "$TAG" "${{ steps.apk.outputs.path }}" \
+            --title "TVS Dash build ${{ steps.vc.outputs.vc }}" \
+            --notes-file NOTES.md

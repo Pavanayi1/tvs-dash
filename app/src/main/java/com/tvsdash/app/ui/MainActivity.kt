@@ -264,6 +264,9 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             NavigatorApp(settings = settings, stateMachine = stateMachine, actions = actions)
+            // Quietly check GitHub for a newer release and offer a one-tap update
+            // with the changelog. Renders nothing when already up to date.
+            com.tvsdash.app.update.UpdateGate()
         }
 
         // DEBUG-only: `adb shell am broadcast -a com.tvsdash.app.EXPORT_MANEUVERS`

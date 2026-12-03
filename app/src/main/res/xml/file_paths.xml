@@ -2,4 +2,6 @@
 <paths>
     <external-files-path name="logs" path="." />
     <files-path name="routes" path="routes/" />
+    <!-- Downloaded update APKs, handed to the system installer. -->
+    <cache-path name="updates" path="updates/" />
 </paths>
